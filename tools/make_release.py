@@ -8,7 +8,7 @@ Needs: dll/winmm.dll (built + signed), build/zz_FoliageBend_P.pak."""
 import os, shutil, subprocess, sys, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = sys.argv[1] if len(sys.argv) > 1 else 'v1.0'
+VERSION = sys.argv[1] if len(sys.argv) > 1 else 'v1.2'
 NAME = 'FinalFoliageReenabled_' + VERSION
 OUT = os.path.join(ROOT, 'release', NAME)
 DLL = os.path.join(ROOT, 'dll', 'winmm.dll')
@@ -31,7 +31,9 @@ os.makedirs(w64); os.makedirs(paks)
 shutil.copy2(DLL, os.path.join(w64, 'winmm.dll'))
 shutil.copy2(PAK, os.path.join(paks, 'zz_FinalFoliage_P.pak'))
 shutil.copy2(os.path.join(ROOT, 'release', 'README.txt'), OUT)
-shutil.copy2(os.path.join(ROOT, 'release', 'source_files', 'LICENSE'), os.path.join(OUT, 'LICENSE.txt'))
+lic = os.path.join(ROOT, 'release', 'source_files', 'LICENSE')
+shutil.copy2(lic if os.path.exists(lic) else os.path.join(ROOT, 'LICENSE'), os.path.join(OUT, 'LICENSE.txt'))
+shutil.copy2(os.path.join(ROOT, 'release', 'CHANGELOG.txt'), OUT)
 
 zp = OUT + '.zip'
 with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:

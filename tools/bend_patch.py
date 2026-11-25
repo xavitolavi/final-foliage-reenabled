@@ -504,7 +504,7 @@ def patch_ir(text, params=None):
                 e('%%%s_ax = fadd float %s, %%%s_mx' % (n, acc_x, n))
                 e('%%%s_ay = fadd float %s, %%%s_my' % (n, acc_y, n))
                 acc_x, acc_y = '%%%s_ax' % n, '%%%s_ay' % n
-        if H is None and wind:
+        if wind and (H is None or p.get('wind_on_sway', True)):
             # Procedural wind for plants without baked sway (gated later by the material class gain, like the bend):
             # lean = dir * strength * gust(t, phase) + small cross-wind flutter; phase from the plant's WORLD position so
             # neighbours move slightly out of step; fades out with camera distance (pivot is camera-relative).
@@ -708,7 +708,8 @@ def patch_ir(text, params=None):
         for k, v in enumerate(near[1:]):
             qe('%%gq_or%d = or i1 %s, %s' % (k, acc, v)); acc = '%%gq_or%d' % k
         qe('%%gq_full = and i1 %%gq_valid, %s' % acc)
-        if H is None:                                       # procedural wind: inside the fade-out distance, strength > 0
+        WIND_BR = H is None or p.get('wind_on_sway', True)
+        if WIND_BR:                                         # procedural wind: inside the fade-out distance, strength > 0
             qcb('gq_wnd', VIEW_REG_WIND); qcb('gq_wnd2', VIEW_REG_WIND2)
             qe('%%gq_cx = fmul float %s, %s' % (OX, OX)); qe('%%gq_cy = fmul float %s, %s' % (OY, OY))
             qe('%%gq_cz = fmul float %s, %s' % (OZ, OZ))
@@ -721,7 +722,7 @@ def patch_ir(text, params=None):
         full = gen(True, True)
         ren = lambda lines, pre: [re.sub(r'%gb_', '%' + pre + '_', l) for l in lines]
         g = q + ['  br i1 %gq_full, label %gq_bfull, label %gq_balt', '', 'gq_balt:']
-        if H is None:
+        if WIND_BR:
             wind = ren(gen(False, True), 'gw')
             g += ['  br i1 %gq_wind, label %gq_bwind, label %gq_join', '', 'gq_bfull:'] + full + ['  br label %gq_join', '',
                   'gq_bwind:'] + wind + ['  br label %gq_join', '', 'gq_join:']

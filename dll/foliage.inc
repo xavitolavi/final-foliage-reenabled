@@ -76,10 +76,13 @@ static const char* DEFAULT_INI =
 "\n"
 "; game_wind_reach_m: how far from the camera the game's own plant wind keeps playing (the unmodded game stops it at\n"
 ";   2.5 m; 0 = never stops). A change applies to plants as they load; reload the area to apply it everywhere.\n"
-"; Gentle procedural wind for plants that have no wind animation of their own (scaled by each class's gain):\n"
+"; game_sway: 1 = plants keep the game's own sway animation (with the wind below on top), 0 = switch it off so every\n"
+";   plant moves only with the wind below and all of them look alike. Reload the area to apply it everywhere.\n"
+"; Procedural wind for every plant (scaled by each class's gain):\n"
 "; strength 0..1 (0 = off), speed = how fast it gusts, direction in degrees, faded out between fade_start_m and fade_end_m.\n"
 "[wind]\n"
 "game_wind_reach_m=80\n"
+"game_sway=1\n"
 "strength=0.15\n"
 "speed=1.0\n"
 "direction=45\n"
@@ -175,7 +178,7 @@ static bool LoadConfig() {
     g_iniTime = fa.ftLastWriteTime;
     ClassCfg cls[MAX_CLASSES] = {}; int ncls = 1; char excl[512] = ""; float rec = 1000.f, chs = 0.85f, trs = 1.f;
     strcpy(cls[0].name, "rigid");
-    float wst = 0.15f, wsp = 1.f, wdir = 45.f, wf0 = 65.f, wf1 = 80.f, wreach = 80.f;
+    float wst = 0.15f, wsp = 1.f, wdir = 45.f, wf0 = 65.f, wf1 = 80.f, wreach = 80.f; int gsway = 1;
     for (int k = 0; k < MAX_CLASSES; ++k) {   // touch-effect defaults per stock class
         cls[k].hasColor = false; for (int j = 0; j < 4; ++j) cls[k].colMin[j] = cls[k].colMax[j] = 1.f;
         cls[k].leafSize = cls[k].leafRate = cls[k].leafLife = cls[k].leafSpread = -1.f;
@@ -211,6 +214,7 @@ static bool LoadConfig() {
             else if (!_stricmp(key, "fade_start_m")) wf0 = (float)atof(val);
             else if (!_stricmp(key, "fade_end_m")) wf1 = (float)atof(val);
             else if (!_stricmp(key, "game_wind_reach_m")) wreach = (float)atof(val);
+            else if (!_stricmp(key, "game_sway")) gsway = atoi(val);
         } else if (sec == 101) {
             if (!_stricmp(key, "sounds")) esnd = atoi(val);
             else if (!_stricmp(key, "vfx")) evfx = atoi(val);
@@ -256,7 +260,7 @@ static bool LoadConfig() {
     g_fxSounds = esnd; g_fxVfx = evfx; g_fxVolume = evol < 0.f ? 0.f : (evol > 1.f ? 1.f : evol);
     g_fxRange = (erange < 1.f ? 1.f : erange) * 100.f; g_fxMaxVfxPerSec = emax < 0.f ? 0.f : emax; g_fxMinSpeed = emin < 0.f ? 0.f : emin;
     g_cfgGen.fetch_add(1);
-    SetWindReach(wreach);
+    SetWindReach(wreach, gsway != 0);
     Log("config loaded: %d classes, recovery %.0f ms, character strength %.2f, trail strength %.2f; wind %.2f speed %.2f dir %.0f fade %.0f-%.0f m",
         ncls - 1, g_recoveryMs, g_charStrength, g_trailStrength, g_windStrength, g_windSpeed, g_windDirDeg, g_windFadeStart / 100.f, g_windFadeEnd / 100.f);
     Log("touch effects: sounds %d vfx %d volume %.2f range %.0f m, max %.0f bursts/s, min speed %.0f cm/s", g_fxSounds, g_fxVfx, g_fxVolume, g_fxRange / 100.f, g_fxMaxVfxPerSec, g_fxMinSpeed);

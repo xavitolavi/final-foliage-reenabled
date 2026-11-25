@@ -1,6 +1,14 @@
 Final Foliage Reenabled - changelog
 ===================================
 
+1.2
+- The [wind] settings (strength, speed, direction) now move every plant, including the ones with the game's own
+  sway animation. Before, they only drove the plants that stood still in the unmodded game.
+- New [wind] game_sway: 1 = keep the game's own sway with the wind on top (default), 0 = switch it off so every
+  plant moves only with the wind settings. Applies to plants as they load.
+- winmm.dll and zz_FinalFoliage_P.pak both changed; the log now says v1.2. FinalFoliage.ini settings are kept.
+- Using POM Textures? Its Final Foliage core needs the 1.2 plant shaders too.
+
 1.1
 - Performance: much faster in grassy areas. Each plant first checks whether a character, wake trail, sword swing
   or spell is close enough to bend it, and only those plants run the full bending code. Plants that only sway in

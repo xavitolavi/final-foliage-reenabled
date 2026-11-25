@@ -25,6 +25,11 @@ static void InitWinmmProxy() {
 // to at least `meters` from the camera. 0 = never fades.
 static uint8_t* g_windCave = nullptr;
 static float g_windReachApplied = -1.f;
+static int g_gameSwayApplied = -1;
+// The cave compares each record's AnimationDecayRatio with the limit (cmp eax, imm32 at +132; jle +0x10 at +137) and
+// writes the limit when it is larger (mov [rdx+8Ch], imm32 at +139). game_sway=0 turns the jle into two nops and the
+// limit into 1e6: every record then fades its sway out within 0.001 mm of the camera, i.e. the baked sway is gone.
+static constexpr uint32_t WP_JLE_OFF = 137;
 
 static bool WriteCode(uint8_t* dst, const void* src, size_t n) {
     DWORD old;
@@ -46,13 +51,16 @@ static void LogWindReach(float m) {
 }
 
 // Live change from the ini (affects plants as their data is uploaded; an area reload applies it everywhere).
-static void SetWindReach(float meters) {
+static void SetWindReach(float meters, bool sway = true) {
     if (meters < 0.f) meters = 0.f;
-    if (!g_windCave || meters == g_windReachApplied) return;
-    uint32_t b = WindLimitBits(meters);
+    if (!g_windCave || (meters == g_windReachApplied && (sway ? 1 : 0) == g_gameSwayApplied)) return;
+    if (g_windCave[WP_JLE_OFF] != 0x7E && g_windCave[WP_JLE_OFF] != 0x90) { Log("game_sway: unexpected code in the wind patch, setting ignored"); sway = true; }
+    uint32_t b = sway ? WindLimitBits(meters) : 0x49742400u;   // 1e6f
     for (uint32_t o : WP_LIMIT_OFF) WriteCode(g_windCave + o, &b, 4);
-    g_windReachApplied = meters;
-    LogWindReach(meters);
+    const uint8_t jle[2] = { 0x7E, 0x10 }, nops[2] = { 0x90, 0x90 };
+    WriteCode(g_windCave + WP_JLE_OFF, sway ? jle : nops, 2);
+    g_windReachApplied = meters; g_gameSwayApplied = sway ? 1 : 0;
+    if (sway) LogWindReach(meters); else Log("game's own plant sway: off (procedural wind only)");
 }
 
 // Called from DllMain, before the game's entry point. `base` is the game exe image.

@@ -1,6 +1,24 @@
-Final Foliage Reenabled 1.1  -  living foliage for FINAL FANTASY VII REBIRTH (PC)
+Final Foliage Reenabled 1.2  -  living foliage for FINAL FANTASY VII REBIRTH (PC)
 ================================================================================
 
+
+WHAT'S NEW IN 1.2
+  - One wind for every plant. The wind settings (strength, speed, direction) now move all
+    plants, including the ones that already swayed in the unmodded game. Before, they only
+    moved the plants that used to stand still, so the two kinds could look different.
+  - New setting game_sway in [wind]:
+        game_sway=1   plants keep the game's own sway animation, with the wind on top (default)
+        game_sway=0   the game's own sway is switched off: every plant moves only with the
+                      wind settings, so they all look alike
+    A change applies to plants as they load; fast travel or reload to see it everywhere.
+
+  Updating from 1.0 or 1.1: replace both files (winmm.dll and zz_FinalFoliage_P.pak).
+  Your FinalFoliage.ini settings are kept; add the line game_sway=1 (or 0) under [wind]
+  if you want to change it (without the line, the game's sway stays on).
+
+  Using POM Textures with its Final Foliage core? That core carries its own copy of the
+  plant shaders, so update it to the version made for Final Foliage 1.2 as well, or the
+  plants that already swayed won't follow the wind settings.
 
 WHAT'S NEW IN 1.1
   - Much faster. Each plant now checks first whether anything is near it, and only plants
@@ -12,19 +30,12 @@ WHAT'S NEW IN 1.1
         1.1               63.2 FPS
   - Looks and plays exactly the same as 1.0.
 
-  Updating from 1.0: replace End\Content\Paks\zz_FinalFoliage_P.pak with the one from this
-  download. winmm.dll is unchanged (it still writes "v1.0" in its log; that's expected).
-  Your FinalFoliage.ini settings are kept.
-
-  Using POM Textures with its Final Foliage core? That core carries its own copy of the
-  plant shaders, so update it to the version made for Final Foliage 1.1 as well.
-  Otherwise you keep 1.0's speed.
 
 WHAT IT DOES
   - Grass, flowers and bushes bend when characters walk through them.
   - Sword swings and spells push plants around.
   - Plants keep moving in the wind much farther away (80 m instead of a few metres).
-  - Plants that never moved now sway gently.
+  - Plants that never moved now sway gently, and the wind settings move every plant alike.
   - Soft rustle sounds and little leaf bursts when you brush past plants.
 
 
@@ -66,6 +77,8 @@ CHANGE SETTINGS (optional)
     vfx=0            turns the leaf bursts off
     gain=            how much a type of plant bends (in each [class] section; 0 = not at all)
     game_wind_reach_m=   how far away plants keep moving in the wind (0 = no limit)
+    strength=        how strongly the wind moves the plants (in [wind]; 0 = no extra wind)
+    game_sway=0      only your wind settings move the plants (the game's own sway is off)
 
   To go back to the default settings, delete FinalFoliage.ini; the game creates a fresh one.
 

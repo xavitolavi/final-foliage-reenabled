@@ -511,7 +511,7 @@ static DWORD WINAPI MainThread(LPVOID) {
         Log("game build mismatch at RVA %#llx - Final Foliage Reenabled disabled (game update?)", (unsigned long long)RVA_SigSite);
         return 0;
     }
-    Log("Final Foliage Reenabled v1.0 running, base=%p", (void*)g_base);
+    Log("Final Foliage Reenabled v1.2 running, base=%p", (void*)g_base);
     while (!InstallHook()) Sleep(200);
     // log the class chain once so the SuperStruct offset can be verified
     for (int tries = 0; tries < 600; ++tries) {
@@ -564,7 +564,7 @@ BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID) {
         if (slash) wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - path), L"FinalFoliage.log");
         g_log = _wfopen(path, L"w");
         GetModuleFileNameW(mod, path, MAX_PATH);
-        Log("Final Foliage Reenabled v1.0 loaded as %ls", slash ? wcsrchr(path, L'\\') + 1 : path);
+        Log("Final Foliage Reenabled v1.2 loaded as %ls", slash ? wcsrchr(path, L'\\') + 1 : path);
         g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
         if (!IsSupportedBuild(g_base)) {
             Log("this game version is not supported (game update?) - Final Foliage Reenabled is off, the game runs unmodified");
