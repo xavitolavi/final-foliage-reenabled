@@ -8,7 +8,7 @@ Needs: dll/winmm.dll (built + signed), build/zz_FoliageBend_P.pak."""
 import os, shutil, subprocess, sys, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = sys.argv[1] if len(sys.argv) > 1 else 'v1.2'
+VERSION = sys.argv[1] if len(sys.argv) > 1 else 'v1.2.1'
 NAME = 'FinalFoliageReenabled_' + VERSION
 OUT = os.path.join(ROOT, 'release', NAME)
 DLL = os.path.join(ROOT, 'dll', 'winmm.dll')

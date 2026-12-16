@@ -33,6 +33,7 @@ static char g_dryMatch[256] = "Dry,Dead,Dusty,Buffel";
 static char g_dryVfx[200] = "/Game/Effect/Character/Property/VE0009_Chocobo/Particle/FX_VE0009_FootStep_Sand_01"; static float g_fxVolume = 0.7f, g_fxMaxVfxPerSec = 6.f, g_fxRange = 2500.f, g_fxMinSpeed = 40.f;
 static ClassCfg g_cls[MAX_CLASSES]; static int g_nCls = 0;          // index = class id (0 = rigid)
 static char g_exclude[512] = "";
+static char g_still[512] = "";          // [global] still: keep the class (sounds, leaf bursts) but never bend or sway in the wind
 static float g_recoveryMs = 1000.f, g_charStrength = 0.85f, g_trailStrength = 1.f;
 static float g_windStrength = 0.15f, g_windSpeed = 1.f, g_windDirDeg = 45.f, g_windFadeStart = 6500.f, g_windFadeEnd = 8000.f;
 static FILETIME g_iniTime = {};
@@ -43,6 +44,9 @@ static const char* DEFAULT_INI =
 "; Every foliage material is classified by the name of its coverage (alpha mask) texture, e.g. T_Flower_01A_A.\n"
 "; The first class whose 'match' list contains part of that name wins (case-insensitive). Names that contain an\n"
 "; 'exclude' entry, opaque materials (rocks, trunks) and unmatched names stay rigid.\n"
+"; Names that contain a 'still' entry keep their class's sounds and leaf bursts but never bend or move in the mod's\n"
+"; wind (e.g. flat flower beds). FinalFoliage_classes.txt lists every texture; FinalFoliage.log names each plant\n"
+"; texture the first time a character brushes it, so walking through a plant tells you its name.\n"
 "; gain scales how far that class bends (1.0 = full, 0 = off). Save the file while the game runs to apply it.\n"
 "; mode=lean tilts each plant as a whole around its centre (good for single flowers and bushes); mode=shear leans the\n"
 "; plant the same way but bends it from the ground by height, so wide patches don't rock like a plate.\n"
@@ -53,6 +57,7 @@ static const char* DEFAULT_INI =
 "\n"
 "[global]\n"
 "exclude=Wall,Pot,Vase,Deco_,Decal,Bouquet,Wreath\n"
+"still=T_Flower_Kalm_\n"
 "recovery_ms=1000\n"
 "character_strength=0.85\n"
 "trail_strength=1.0\n"
@@ -176,7 +181,7 @@ static bool LoadConfig() {
     if (CompareFileTime(&fa.ftLastWriteTime, &g_iniTime) == 0 && g_nCls) return false;
     FILE* f = _wfopen(path, L"r"); if (!f) return false;
     g_iniTime = fa.ftLastWriteTime;
-    ClassCfg cls[MAX_CLASSES] = {}; int ncls = 1; char excl[512] = ""; float rec = 1000.f, chs = 0.85f, trs = 1.f;
+    ClassCfg cls[MAX_CLASSES] = {}; int ncls = 1; char excl[512] = "", still[512] = ""; bool haveStill = false; float rec = 1000.f, chs = 0.85f, trs = 1.f;
     strcpy(cls[0].name, "rigid");
     float wst = 0.15f, wsp = 1.f, wdir = 45.f, wf0 = 65.f, wf1 = 80.f, wreach = 80.f; int gsway = 1;
     for (int k = 0; k < MAX_CLASSES; ++k) {   // touch-effect defaults per stock class
@@ -203,6 +208,7 @@ static bool LoadConfig() {
         *eq = 0; char* key = line; char* val = eq + 1; Trim(key); Trim(val);
         if (sec == 0) {
             if (!_stricmp(key, "exclude")) strncpy(excl, val, sizeof(excl) - 1);
+            else if (!_stricmp(key, "still")) { strncpy(still, val, sizeof(still) - 1); haveStill = true; }
             else if (!_stricmp(key, "recovery_ms")) rec = (float)atof(val);
             else if (!_stricmp(key, "character_strength")) chs = (float)atof(val);
             else if (!_stricmp(key, "trail_strength")) trs = (float)atof(val);
@@ -247,7 +253,12 @@ static bool LoadConfig() {
         }
     }
     fclose(f);
-    memcpy(g_cls, cls, sizeof(cls)); g_nCls = ncls; strcpy(g_exclude, excl);
+    if (!haveStill) {   // an ini from before 1.2.1: add the key with its default (Kalm's flat flower beds)
+        strcpy(still, "T_Flower_Kalm_");
+        WritePrivateProfileStringW(L"global", L"still", L"T_Flower_Kalm_", path);
+        if (GetFileAttributesExW(path, GetFileExInfoStandard, &fa)) g_iniTime = fa.ftLastWriteTime;   // no reload for our own write
+    }
+    memcpy(g_cls, cls, sizeof(cls)); g_nCls = ncls; strcpy(g_exclude, excl); strcpy(g_still, still);
     g_recoveryMs = rec < 0.f ? 0.f : (rec > 5000.f ? 5000.f : rec);
     g_charStrength = chs < 0.f ? 0.f : (chs > 1.f ? 1.f : chs);
     g_windStrength = wst < 0.f ? 0.f : (wst > 1.f ? 1.f : wst);
@@ -297,7 +308,7 @@ static int ClassifyName(const char* name) {
 
 // ---- render-data cache and slot allocation (scanner thread)
 struct RdInfo {
-    uintptr_t rd; float c[3]; int nMat; uint8_t cls[MAX_MATS]; uint8_t dry[MAX_MATS]; bool plant;
+    uintptr_t rd; float c[3]; int nMat; uint8_t cls[MAX_MATS]; uint8_t dry[MAX_MATS]; uint8_t still[MAX_MATS]; bool plant;
     int slot, len;            // table dword range, slot = -1 when none
     ULONGLONG seen; int gen;
 };
@@ -317,13 +328,14 @@ static void ClassifyRd(RdInfo& r) {
     uintptr_t covArr = 0; int32_t nCov = 0;
     Rd(r.rd + 0x38, covArr); Rd(r.rd + 0x40, nCov);
     if (nCov < 0 || nCov > MAX_MATS || !covArr) nCov = 0;
-    r.nMat = nCov; r.plant = false; memset(r.cls, 0, sizeof(r.cls));
+    r.nMat = nCov; r.plant = false; memset(r.cls, 0, sizeof(r.cls)); memset(r.still, 0, sizeof(r.still));
     char nm[160];
     for (int m = 0; m < nCov; ++m) {
         uintptr_t tex = 0; nm[0] = 0;
         if (Rd(covArr + 8 * m, tex) && tex) ObjName(tex, nm, sizeof(nm));
         r.cls[m] = (uint8_t)ClassifyName(nm);
         r.dry[m] = (nm[0] && g_dryMatch[0] && ListHas(g_dryMatch, nm)) ? 1 : 0;
+        r.still[m] = (r.cls[m] && g_still[0] && ListHas(g_still, nm)) ? 1 : 0;
         if (r.cls[m]) r.plant = true;
     }
     r.gen = g_cfgGen.load();
@@ -350,7 +362,7 @@ static bool AllocSlot(RdInfo& r, ULONGLONG now) {
         if (!ok) continue;
         for (int d = s; d < s + len; ++d) {
             uint32_t w = 0;
-            for (int k = 0; k < 8; ++k) { int m = (d - s) * 8 + k; if (m < r.nMat) w |= (uint32_t)(r.cls[m] & 15) << (4 * k); }
+            for (int k = 0; k < 8; ++k) { int m = (d - s) * 8 + k; if (m < r.nMat && !r.still[m]) w |= (uint32_t)(r.cls[m] & 15) << (4 * k); }   // still: class 0 for the shader
             g_table[d] = w; g_dwUsed[d] = true;
         }
         r.slot = s; r.len = len;
@@ -380,7 +392,7 @@ static void WriteClassDump() {
     for (int k = 0; k < g_nCls; ++k) {
         int cnt = 0; for (int j = 0; j < nn; ++j) if (ncls[j] == k) ++cnt;
         fprintf(f, "[%d] %s (gain %.2f): %d textures\n", k, g_cls[k].name, k ? g_cls[k].gain : 0.f, cnt);
-        for (int j = 0; j < nn; ++j) if (ncls[j] == k) fprintf(f, "    %s\n", names[j]);
+        for (int j = 0; j < nn; ++j) if (ncls[j] == k) fprintf(f, "    %s%s\n", names[j], (k && g_still[0] && ListHas(g_still, names[j])) ? "   (still)" : "");
         fputc('\n', f);
     }
     fclose(f);

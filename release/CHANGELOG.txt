@@ -1,6 +1,15 @@
 Final Foliage Reenabled - changelog
 ===================================
 
+1.2.1
+- Kalm's flat flower beds (T_Flower_Kalm_01A_A) stay still: they slid around and seemed to float above the paving.
+  The pink-flower bushes that share the "flowers" class keep moving. Thanks to idaho42 for the report.
+- New [global] still= list: textures whose name contains an entry keep their class's sounds and leaf bursts but get
+  no bend and no wind (class 0 for the shaders). Default T_Flower_Kalm_; added to an existing FinalFoliage.ini on the
+  first start. FinalFoliage_classes.txt marks them "(still)".
+- FinalFoliage.log names each plant texture the first time a character brushes it ("touched plant: ...").
+- Only winmm.dll changed; the log says v1.2.1.
+
 1.2
 - The [wind] settings (strength, speed, direction) now move every plant, including the ones with the game's own
   sway animation. Before, they only drove the plants that stood still in the unmodded game.

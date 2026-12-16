@@ -1,6 +1,17 @@
-Final Foliage Reenabled 1.2  -  living foliage for FINAL FANTASY VII REBIRTH (PC)
+Final Foliage Reenabled 1.2.1  -  living foliage for FINAL FANTASY VII REBIRTH (PC)
 ================================================================================
 
+
+WHAT'S NEW IN 1.2.1
+  - The flat flower beds on the ground in Kalm (fallen purple flowers) no longer slide or float
+    around: they stay put, and still rustle and burst leaves when you walk through them. Thanks to
+    idaho42 for the report.
+  - New setting still= in [global]: plants whose texture name contains an entry keep their sounds
+    and leaf bursts but never bend or move in the mod's wind. Default: still=T_Flower_Kalm_
+  - FinalFoliage.log now names each plant texture the first time a character brushes it, so you
+    can find the name of any plant to put in still= (or exclude=) by walking through it.
+  Updating from 1.2: replace winmm.dll only (the pak is unchanged). Your FinalFoliage.ini is kept;
+  the still= line is added to it on the first start.
 
 WHAT'S NEW IN 1.2
   - One wind for every plant. The wind settings (strength, speed, direction) now move all
@@ -88,6 +99,8 @@ CHANGE SETTINGS (optional)
     sounds=0         turns the sounds off
     vfx=0            turns the leaf bursts off
     gain=            how much a type of plant bends (in each [class] section; 0 = not at all)
+    still=           plants that never move but keep their sounds and leaf bursts (in [global];
+                     texture names, see FinalFoliage.log "touched plant")
     game_wind_reach_m=   how far away plants keep moving in the wind (0 = no limit)
     strength=        how strongly the wind moves the plants (in [wind]; 0 = no extra wind)
     game_sway=0      only your wind settings move the plants (the game's own sway is off)

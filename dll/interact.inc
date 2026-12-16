@@ -5,6 +5,7 @@
 // on the game thread (UObject::ProcessEvent hook), a Niagara effect from the game's own assets.
 #include <tlhelp32.h>
 #include <vector>
+#include <string>
 #include <unordered_map>
 #pragma comment(lib, "user32.lib")
 
@@ -290,7 +291,7 @@ static bool PlausibleCP(const uint8_t* e, const float ext[3]) {
     float ql = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
     return fabsf(ql - 1.f) < 0.02f;
 }
-struct Plant { float x, y, z; uint8_t cls; uint8_t dry; uint32_t idx; };
+struct Plant { float x, y, z; uint8_t cls; uint8_t dry; uint8_t mat; uint32_t idx; };
 static constexpr float CELL = 200.f;
 static inline uint64_t CellKey(int cx, int cy) { return ((uint64_t)(uint32_t)cx << 32) | (uint32_t)cy; }
 struct PlantSet {
@@ -322,7 +323,7 @@ static void BuildSet(PlantSet& s, const RdSnap& r) {
         uint8_t cl = (m < (uint32_t)r.nMat && m < MAX_MATS) ? r.cls[m] : 0;
         if (!cl) continue;
         const float* f = (const float*)(e + 4);
-        Plant p = { f[0] + r.c[0], f[1] + r.c[1], f[2] + r.c[2], cl, r.dry[m], (uint32_t)i };
+        Plant p = { f[0] + r.c[0], f[1] + r.c[1], f[2] + r.c[2], cl, r.dry[m], (uint8_t)m, (uint32_t)i };
         s.cells[CellKey((int)floorf(p.x / CELL), (int)floorf(p.y / CELL))].push_back((uint32_t)s.plants.size());
         s.plants.push_back(p);
     }
@@ -336,6 +337,18 @@ static uint32_t g_rng = 0x9E3779B9u;
 static float Rand01() { g_rng ^= g_rng << 13; g_rng ^= g_rng >> 17; g_rng ^= g_rng << 5; return (g_rng & 0xFFFFFF) / 16777216.f; }
 static std::atomic<uint32_t> g_touches{0}, g_soundsPlayed{0};
 static std::atomic<uint32_t> g_touchByCls[16], g_burstByCls[16], g_soundBySize[4];
+
+// names each plant texture the first time a character brushes it (to find names for FinalFoliage.ini)
+static void LogTouchedTexture(uintptr_t rd, const Plant& p) {
+    static std::vector<std::string> seen;
+    if (seen.size() >= 400) return;
+    uintptr_t covArr = 0, tex = 0; char nm[160] = {};
+    if (!Rd(rd + 0x38, covArr) || !covArr || !Rd(covArr + 8ull * p.mat, tex) || !tex || !ObjName(tex, nm, sizeof(nm))) return;
+    for (auto& s : seen) if (s == nm) return;
+    seen.emplace_back(nm);
+    bool still = g_still[0] && ListHas(g_still, nm);
+    Log("touched plant: %s (class %d '%s'%s)", nm, p.cls, g_cls[p.cls < g_nCls ? p.cls : 0].name, still ? ", still" : "");
+}
 
 static void QueueFx(int cls, const Plant& p, uintptr_t world) {
     const ClassCfg& c = g_cls[cls];
@@ -454,6 +467,7 @@ static void InteractTick() {
                         g_plantCooldown[key] = now; g_touches.fetch_add(1, std::memory_order_relaxed); g_touchByCls[p.cls & 15].fetch_add(1, std::memory_order_relaxed);
                         if (d < bestD[p.cls & 15]) { bestD[p.cls & 15] = d; bestP[p.cls & 15] = &p; }
                         if (g_fxVfx && g_fnsReady) QueueFx(p.cls, p, objs[k]);
+                        LogTouchedTexture(s->rd, p);
                     }
                 }
             }
