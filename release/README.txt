@@ -11,6 +11,17 @@ WHAT'S NEW IN 1.2
         game_sway=0   the game's own sway is switched off: every plant moves only with the
                       wind settings, so they all look alike
     A change applies to plants as they load; fast travel or reload to see it everywhere.
+  - Sharper plants in motion with DLSS, FSR, XeSS or TAA. Swaying plants now tell the
+    upscaler how they move, so it no longer smears or blurs them while they sway.
+  - Works with UE4SS mods. UE4SS 3.0.1 misread how this mod hooks the game, and UE4SS mods
+    that rely on that hook crashed the game at start-up. The hook now uses a form UE4SS
+    reads correctly, so no extra fix mod is needed.
+  - Leaf bursts work together with A Bit Better Traversal Movement. Both mods hook the same
+    game function; Final Foliage used to switch its leaf bursts off when it found the other
+    hook, and now runs alongside it.
+  - Safer on unsupported versions of the game (such as the Epic Games Store version): the
+    mod now checks the game's renderer before hooking it and switches itself off cleanly
+    instead of risking a crash.
 
   Updating from 1.0 or 1.1: replace both files (winmm.dll and zz_FinalFoliage_P.pak).
   Your FinalFoliage.ini settings are kept; add the line game_sway=1 (or 0) under [wind]
@@ -18,7 +29,8 @@ WHAT'S NEW IN 1.2
 
   Using POM Textures with its Final Foliage core? That core carries its own copy of the
   plant shaders, so update it to the version made for Final Foliage 1.2 as well, or the
-  plants that already swayed won't follow the wind settings.
+  plants that already swayed won't follow the wind settings and swaying plants stay blurry
+  under the upscaler.
 
 WHAT'S NEW IN 1.1
   - Much faster. Each plant now checks first whether anything is near it, and only plants
@@ -84,14 +96,23 @@ CHANGE SETTINGS (optional)
 
 
 REQUIREMENTS
-  - Steam PC version of the game (update of 28 October 2025).
-  - Windows 10 or 11.
+  - Steam PC version of the game (update of 28 October 2025). The Epic Games Store and
+    Microsoft Store versions aren't supported; the mod switches itself off there.
+  - Windows 10 or 11, or Linux / Steam Deck through Proton (see below).
 
 
 GOOD TO KNOW
-  - Works together with ReShade, OptiScaler, ShaderInjector and texture mods.
+  - Works together with ReShade, OptiScaler, ShaderInjector, UE4SS, A Bit Better Traversal
+    Movement and texture mods.
   - The mod never changes the game's files; it is loaded by the game as winmm.dll.
   - If another mod also uses a file called winmm.dll, only one of them can be installed.
+    OptiScaler can be installed under several file names; if yours is winmm.dll, give it
+    one of its other names (see OptiScaler's own instructions).
+  - Linux / Steam Deck (Proton): add this to the game's Steam launch options so the mod
+    loads:
+        WINEDLLOVERRIDES=winmm.dll=n,b %command%
+    With ShaderInjector too:
+        WINEDLLOVERRIDES=dsound.dll,winmm.dll=n,b %command%
   - Plant shadows don't bend, only the plants.
 
 

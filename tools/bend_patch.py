@@ -26,7 +26,7 @@ VIEW_REGS_ATTACK = [(79 + 2 * j, 80 + 2 * j) for j in range(10)]   # View regs 7
 
 VIEW_REGS_WAKE = [(40, 41), (42, 43), (64, 65), (66, 67)]   # View_ViewToClipNoAA, View_MobileMultiviewShadowTransform (unused)
 VIEW_REG_WIND = 8            # View_TranslatedWorldToOrthographicClip row 0 (unused): (dir x, dir y, strength, speed)
-VIEW_REG_WIND2 = 9           # row 1: (fade start cm, 1 / fade length, 0, 0)
+VIEW_REG_WIND2 = 9           # row 1: (fade start cm, 1 / fade length, previous-frame game time, 1 = .z valid)
 VIEW_REG_GAMETIME = 172      # View_GameTime is .z (offset 2760)
 VIEW_REG_FORWARD = 68        # View_ViewForward                 (offset 1088)
 VIEW_REG_CAMORIGIN = 76      # View_TranslatedWorldCameraOrigin (offset 1216)
@@ -255,7 +255,7 @@ def patch_ir(text, params=None):
     # ---- 4. the bend ----
     # gen(chars, wind) emits the bend: chars = character slots + wake + attacks, wind = procedural wind (no-sway
     # permutations only). The result is the offset (%gb_mx, %gb_my, %gb_mz).
-    def gen(chars, wind):
+    def gen(chars, wind, prev=False):
         pm = re.search(r'!dx\.precise (!\d+)', text)
         prec = (', !dx.precise ' + pm.group(1)) if pm else ''
         c = fconst
@@ -516,7 +516,12 @@ def patch_ir(text, params=None):
             e('%%gb_wd_ph0 = fmul float %%gb_wd_wpx, %s' % c(0.0031))
             e('%%gb_wd_ph1 = fmul float %%gb_wd_wpy, %s' % c(0.0043))
             e('%gb_wd_ph = fadd float %gb_wd_ph0, %gb_wd_ph1')
-            e('%gb_wd_ts = fmul float %gb_wd_tm_z, %gb_wd_wnd_w')
+            if prev:   # the previous frame's wind, for the previous-frame position (motion vectors)
+                e('%%gb_wd_pf = fcmp oeq float %%gb_wd_wnd2_w, %s' % c(1.0), False)
+                e('%gb_wd_tt = select i1 %gb_wd_pf, float %gb_wd_wnd2_z, float %gb_wd_tm_z', False)
+                e('%gb_wd_ts = fmul float %gb_wd_tt, %gb_wd_wnd_w')
+            else:
+                e('%gb_wd_ts = fmul float %gb_wd_tm_z, %gb_wd_wnd_w')
             e('%%gb_wd_a1 = fmul float %%gb_wd_ts, %s' % c(1.7))
             e('%gb_wd_a1p = fadd float %gb_wd_a1, %gb_wd_ph')
             e('%gb_wd_s1 = call float @dx.op.unary.f32(i32 13, float %gb_wd_a1p)')
@@ -640,6 +645,9 @@ def patch_ir(text, params=None):
     # source; the procedural wind only for plants inside its fade distance; everything else gets a zero offset.
     # Both passes run the identical tests on identical inputs, so positions stay bit-identical (prepass/base pass).
     branch = p.get('branch', True)
+    # permutations that output a previous-frame position get a second bend at the previous frame's game time, so
+    # the wind's own motion shows up in the motion vectors (otherwise TAA/DLSS see swaying plants as standing still)
+    HAS_PREV = ir.output_index('PREVIOUS_CLIP_SPACE_POSITION0') is not None and p.get('prev_wind', True)
     c = fconst
     pm = re.search(r'!dx\.precise (!\d+)', text)
     prec = (', !dx.precise ' + pm.group(1)) if pm else ''
@@ -719,23 +727,31 @@ def patch_ir(text, params=None):
             qe('%%gq_fin = fcmp olt float %%gq_fd1, %s' % c(1.0))
             qe('%%gq_won = fcmp ogt float %%gq_wnd_z, %s' % c(0.0))
             qe('%gq_w0 = and i1 %gq_fin, %gq_won'); qe('%gq_wind = and i1 %gq_w0, %gq_valid')
-        full = gen(True, True)
         ren = lambda lines, pre: [re.sub(r'%gb_', '%' + pre + '_', l) for l in lines]
+        full = gen(True, True) + (ren(gen(True, True, True), 'gpf') if HAS_PREV else [])
         g = q + ['  br i1 %gq_full, label %gq_bfull, label %gq_balt', '', 'gq_balt:']
         if WIND_BR:
-            wind = ren(gen(False, True), 'gw')
+            wind = ren(gen(False, True), 'gw') + (ren(gen(False, True, True), 'gpw') if HAS_PREV else [])
             g += ['  br i1 %gq_wind, label %gq_bwind, label %gq_join', '', 'gq_bfull:'] + full + ['  br label %gq_join', '',
                   'gq_bwind:'] + wind + ['  br label %gq_join', '', 'gq_join:']
             for a in ('mx', 'my', 'mz'):
                 g.append('  %%gq_%s = phi float [ %%gb_%s, %%gq_bfull ], [ %%gw_%s, %%gq_bwind ], [ %s, %%gq_balt ]' % (a, a, a, c(0.0)))
+                if HAS_PREV:
+                    g.append('  %%gq_p%s = phi float [ %%gpf_%s, %%gq_bfull ], [ %%gpw_%s, %%gq_bwind ], [ %s, %%gq_balt ]' % (a, a, a, c(0.0)))
         else:
             g += ['  br label %gq_join', '', 'gq_bfull:'] + full + ['  br label %gq_join', '', 'gq_join:']
             for a in ('mx', 'my', 'mz'):
                 g.append('  %%gq_%s = phi float [ %%gb_%s, %%gq_bfull ], [ %s, %%gq_balt ]' % (a, a, c(0.0)))
+                if HAS_PREV:
+                    g.append('  %%gq_p%s = phi float [ %%gpf_%s, %%gq_bfull ], [ %s, %%gq_balt ]' % (a, a, c(0.0)))
         off = '%gq_'
+        poff = '%gq_p' if HAS_PREV else off
     else:
         g = gen(True, True)
         off = '%gb_'
+        if HAS_PREV:
+            g += [re.sub(r'%gb_', '%gp_', l) for l in gen(True, True, True)]
+        poff = '%gp_' if HAS_PREV else off
     g.append('  %%gb_X = fadd float %s, %smx%s' % (X, off, prec))
     g.append('  %%gb_Y = fadd float %s, %smy%s' % (Y, off, prec))
     g.append('  %%gb_Z = fsub float %s, %smz%s' % (Z, off, prec))
@@ -762,7 +778,7 @@ def patch_ir(text, params=None):
             pb = {ir2.defs[x][1] for x in (PX, PY, PZ)}
             pins = max(ir2.defs[x][0] for x in (PX, PY, PZ)) + 1
             pblk = ir2.defs[PX][1]
-            OFF = ('%gq_' if p.get('branch', True) else '%gb_')
+            OFF = poff
             if len(pb) != 1 or not all(ir2.available(v, pins, pblk) for v in (OFF + 'mx', OFF + 'my', OFF + 'mz')):
                 raise PatchError('bend offset not available at previous-position site')
             g2 = ['  %%gb_PX = fadd float %s, %smx%s' % (PX, OFF, prec),

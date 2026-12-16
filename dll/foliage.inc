@@ -473,7 +473,14 @@ static void RefreshFoliage(bool verbose) {
 static void WriteFoliageView(uint8_t* v) {
     {   // wind for no-sway plants: View regs 8, 9 (unused TranslatedWorldToOrthographicClip)
         float rad = g_windDirDeg * 3.14159265f / 180.f;
-        float w[8] = { cosf(rad), sinf(rad), g_windStrength, g_windSpeed, g_windFadeStart, 1.f / (g_windFadeEnd - g_windFadeStart), 0.f, 0.f };
+        // reg 9.zw = (previous frame's game time, 1): the shaders bend the previous-frame position with it, so the
+        // wind's motion reaches the motion vectors. Every view of a frame shares one game time; a new value starts a
+        // new frame. Pauses, loads and jumps (> 0.25 s or backwards) give zero wind motion instead of a streak.
+        static float curT = 0.f, prevT = 0.f; static bool have = false;
+        float t; memcpy(&t, v + 2760, 4);                       // View_GameTime
+        if (!have) { curT = prevT = t; have = true; }
+        else if (t != curT) { prevT = (t > curT && t - curT < 0.25f) ? curT : t; curT = t; }
+        float w[8] = { cosf(rad), sinf(rad), g_windStrength, g_windSpeed, g_windFadeStart, 1.f / (g_windFadeEnd - g_windFadeStart), prevT, 1.f };
         memcpy(v + 8 * 16, w, sizeof(w));
     }
     if (!g_fsnapReady.load()) { memset(v + VIEW_REG_GAINS * 16, 0, 64); return; }

@@ -89,6 +89,24 @@ static bool RdBytes(uintptr_t addr, void* out, size_t n) {
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Renderer-pointer guard. The build check passes on other 1.0.0.5 builds (Epic) whose GDynamicRHI lives elsewhere, and a
+// blind vtable write there would corrupt memory. Two instructions that load GDynamicRHI (mov rcx,[rip+disp]) encode its
+// address in their displacement: if they don't match, the renderer hook is skipped. The vtable must also lie in the exe.
+static constexpr uintptr_t RVA_RhiRef[2] = { 0x784A01, 0x784A7B };
+static const uint8_t RHI_REF[2][7] = { { 0x48, 0x8B, 0x0D, 0xB8, 0x51, 0x7C, 0x08 }, { 0x48, 0x8B, 0x0D, 0x3E, 0x51, 0x7C, 0x08 } };
+static bool RhiRefOk() {
+    for (int i = 0; i < 2; ++i) {
+        uint8_t b[7];
+        __try { memcpy(b, reinterpret_cast<const void*>(g_base + RVA_RhiRef[i]), 7); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        if (memcmp(b, RHI_REF[i], 7) != 0) return false;
+    }
+    return true;
+}
+static bool InExe(uintptr_t p) {
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(g_base + reinterpret_cast<IMAGE_DOS_HEADER*>(g_base)->e_lfanew);
+    return p >= g_base && p < g_base + nt->OptionalHeader.SizeOfImage;
+}
+
 // ---------------------------------------------------------------- character cache (written by scanner)
 struct Cached { uintptr_t obj; int32_t index; bool party; };
 static constexpr int MAX_CACHE = 512;
@@ -431,19 +449,20 @@ static void* __fastcall HookCreateUB(void* self, void* ret, const void* contents
     return g_origCreateUB(self, ret, contents, layout, usage, validation);
 }
 
-static bool InstallHook() {
+static int InstallHook() {   // 1 installed, 0 renderer not up yet, -1 refused
     uintptr_t rhi, vtbl;
-    if (!Rd(g_base + RVA_GDynamicRHI, rhi) || !rhi || !Rd(rhi, vtbl) || !vtbl) return false;
+    if (!Rd(g_base + RVA_GDynamicRHI, rhi) || !rhi || !Rd(rhi, vtbl) || !vtbl) return 0;
+    if (!InExe(vtbl)) { Log("renderer vtable %p is outside the game exe - shader settings off", (void*)vtbl); return -1; }
     uintptr_t* slot = reinterpret_cast<uintptr_t*>(vtbl) + VT_CreateUniformBuffer;
-    uintptr_t orig; if (!Rd((uintptr_t)slot, orig) || !orig) return false;
+    uintptr_t orig; if (!Rd((uintptr_t)slot, orig) || !orig) return 0;
     DWORD old;
-    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old)) return false;
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old)) return -1;
     g_origCreateUB = reinterpret_cast<CreateUB_t>(orig);
     *slot = reinterpret_cast<uintptr_t>(&HookCreateUB);
     VirtualProtect(slot, sizeof(void*), old, &old);
     FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
     Log("hook installed: GDynamicRHI=%p vtable=%p slot[%d] %p -> %p", (void*)rhi, (void*)vtbl, VT_CreateUniformBuffer, (void*)orig, (void*)&HookCreateUB);
-    return true;
+    return 1;
 }
 
 // ---------------------------------------------------------------- FName decoding + material-group diagnostics
@@ -512,7 +531,8 @@ static DWORD WINAPI MainThread(LPVOID) {
         return 0;
     }
     Log("Final Foliage Reenabled v1.2 running, base=%p", (void*)g_base);
-    while (!InstallHook()) Sleep(200);
+    if (!RhiRefOk()) { Log("renderer pointer not where this game build keeps it (Epic or another build?) - plant bending off, the game runs unmodified"); return 0; }
+    for (int r; (r = InstallHook()) <= 0; Sleep(200)) if (r < 0) return 0;
     // log the class chain once so the SuperStruct offset can be verified
     for (int tries = 0; tries < 600; ++tries) {
         uintptr_t player = 0, chr = 0;

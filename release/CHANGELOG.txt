@@ -6,6 +6,16 @@ Final Foliage Reenabled - changelog
   sway animation. Before, they only drove the plants that stood still in the unmodded game.
 - New [wind] game_sway: 1 = keep the game's own sway with the wind on top (default), 0 = switch it off so every
   plant moves only with the wind settings. Applies to plants as they load.
+- Motion vectors: the wind sway now reaches the previous-frame position, so DLSS / FSR / XeSS / TAA see how
+  swaying plants move and stop smearing them. (The DLL passes the previous frame's game time to the shaders.)
+- UE4SS: the ProcessEvent hook is now "mov rax, imm64; jmp rax" instead of "jmp qword ptr [rip+0]", which
+  UE4SS 3.0.1 misread (UE4SS issue 1511): UE4SS mods using ProcessEvent callbacks or ExecuteInGameThread no
+  longer crash the game. Thanks to CaitGPT for tracing it.
+- Leaf bursts now chain after another mod's ProcessEvent hook (A Bit Better Traversal Movement) instead of
+  switching off, and the hook is written safely while the game is running.
+- The renderer hook is only written after two code checks confirm where this build keeps the renderer, so
+  other 1.0.0.5 builds (Epic) switch the mod off cleanly instead of writing to the wrong memory.
+- README: Linux / Proton launch option, OptiScaler file-name note.
 - winmm.dll and zz_FinalFoliage_P.pak both changed; the log now says v1.2. FinalFoliage.ini settings are kept.
 - Using POM Textures? Its Final Foliage core needs the 1.2 plant shaders too.
 

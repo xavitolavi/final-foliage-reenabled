@@ -232,20 +232,55 @@ static DWORD MainThreadId() {
     CloseHandle(snap); return best;
 }
 
-static bool InstallPEHook() {
-    uint8_t* target = (uint8_t*)(g_base + RVA_ProcessEvent);
-    uint8_t cur[17]; if (!RdBytes((uintptr_t)target, cur, 17) || memcmp(cur, PE_PROLOGUE, 17)) { Log("touch effects: ProcessEvent prologue mismatch, particle bursts disabled"); return false; }
-    uint8_t* tramp = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE); if (!tramp) return false;
-    memcpy(tramp, PE_PROLOGUE, 17);
-    tramp[17] = 0xFF; tramp[18] = 0x25; *(uint32_t*)(tramp + 19) = 0; *(uint64_t*)(tramp + 23) = (uint64_t)(target + 17);
-    g_peOrig = (ProcessEvent_t)tramp;
-    uint8_t patch[17]; patch[0] = 0xFF; patch[1] = 0x25; *(uint32_t*)(patch + 2) = 0; *(uint64_t*)(patch + 6) = (uint64_t)&HookProcessEvent;
-    patch[14] = patch[15] = patch[16] = 0x90;
-    DWORD old; if (!VirtualProtect(target, 17, PAGE_EXECUTE_READWRITE, &old)) return false;
-    memcpy(target, patch, 17);
-    VirtualProtect(target, 17, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), target, 17);
+// Another mod's detour at the start of a function: "jmp qword ptr [rip+0]; dq target" or "mov rax, imm64; jmp rax".
+// Returns its target (0 if the bytes are neither), so a new hook can call it and the hooks chain.
+static uintptr_t DetourTarget(const uint8_t* b) {
+    uintptr_t t = 0;
+    if (b[0] == 0xFF && b[1] == 0x25 && *(const uint32_t*)(b + 2) == 0) t = *(const uint64_t*)(b + 6);
+    else if (b[0] == 0x48 && b[1] == 0xB8 && b[10] == 0xFF && b[11] == 0xE0) t = *(const uint64_t*)(b + 2);
+    MEMORY_BASIC_INFORMATION mi;
+    if (!t || !VirtualQuery((void*)t, &mi, sizeof(mi)) || mi.State != MEM_COMMIT
+        || !(mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return 0;
+    return t;
+}
+
+// Writes a 12-byte jump over a function other threads may be running: "jmp $" first (2 bytes, atomic), so callers
+// arriving meanwhile wait; a pause lets threads already inside the first bytes move on; then the rest, then the
+// first 2 bytes. The game is already running when this hook goes in.
+static bool HotPatch12(uint8_t* t, const uint8_t* patch) {
+    DWORD old; if (!VirtualProtect(t, 12, PAGE_EXECUTE_READWRITE, &old)) return false;
+    HANDLE me = GetCurrentProcess();
+    *(volatile uint16_t*)t = 0xFEEB; FlushInstructionCache(me, t, 12);
+    Sleep(20);
+    memcpy(t + 2, patch + 2, 10); FlushInstructionCache(me, t, 12);
+    *(volatile uint16_t*)t = *(const uint16_t*)patch; FlushInstructionCache(me, t, 12);
+    VirtualProtect(t, 12, old, &old);
     return true;
+}
+
+static bool InstallPEHook() {
+    // The patch is "mov rax, imm64; jmp rax" (12 bytes = exactly the eight push instructions of the prologue; rax is
+    // free at function entry). Not "jmp qword ptr [rip+0]": UE4SS 3.0.1 follows that form to the stored pointer
+    // instead of the target, breaks its own ProcessEvent hook and crashes every UE4SS mod that uses ProcessEvent
+    // (UE4SS issue 1511). With this form UE4SS hooks ProcessEvent itself and the hooks chain in either order.
+    constexpr int N = 12;
+    uint8_t* target = (uint8_t*)(g_base + RVA_ProcessEvent);
+    uint8_t cur[17]; if (!RdBytes((uintptr_t)target, cur, 17)) return false;
+    if (memcmp(cur, PE_PROLOGUE, 17) == 0) {
+        uint8_t* tramp = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE); if (!tramp) return false;
+        memcpy(tramp, PE_PROLOGUE, N);   // the pushes, then back to ProcessEvent+12 (mov eax, 0F0h onwards)
+        tramp[N] = 0xFF; tramp[N + 1] = 0x25; *(uint32_t*)(tramp + N + 2) = 0; *(uint64_t*)(tramp + N + 6) = (uint64_t)(target + N);
+        g_peOrig = (ProcessEvent_t)tramp;
+    } else if (uintptr_t prev = DetourTarget(cur)) {
+        // another mod (A Bit Better Traversal Movement, UE4SS, ...) hooked ProcessEvent first: call its hook
+        g_peOrig = (ProcessEvent_t)prev;
+        HMODULE m = nullptr; wchar_t mn[MAX_PATH] = L"unknown module";
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)prev, &m)) GetModuleFileNameW(m, mn, MAX_PATH);
+        const wchar_t* bn = wcsrchr(mn, L'\\');
+        Log("touch effects: ProcessEvent already hooked by %ls - chaining after it", bn ? bn + 1 : mn);
+    } else { Log("touch effects: ProcessEvent prologue mismatch, particle bursts disabled"); return false; }
+    uint8_t patch[N]; patch[0] = 0x48; patch[1] = 0xB8; *(uint64_t*)(patch + 2) = (uint64_t)&HookProcessEvent; patch[10] = 0xFF; patch[11] = 0xE0;
+    return HotPatch12(target, patch);
 }
 
 // ---------------------------------------------------------------- plant cache
