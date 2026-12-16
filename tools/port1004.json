@@ -1,0 +1,182 @@
+{
+ "GDynamicRHI": {
+  "kind": "data",
+  "rva1005": "08F49BC0",
+  "rva1004": "091163B0",
+  "votes": {
+   "091163B0": 22
+  },
+  "refs_tried": 40
+ },
+ "ViewLayout": {
+  "kind": "data",
+  "rva1005": "090BCAF0",
+  "rva1004": "092836D0",
+  "votes": {
+   "092836D0": 24
+  },
+  "refs_tried": 40
+ },
+ "RenderingGroupsLayout": {
+  "kind": "data",
+  "rva1005": "09094390",
+  "rva1004": "0925B670",
+  "votes": {
+   "0925B670": 1
+  },
+  "refs_tried": 8
+ },
+ "CullingGroupsLayout": {
+  "kind": "data",
+  "rva1005": "090941B0",
+  "rva1004": null,
+  "votes": {},
+  "refs_tried": 8
+ },
+ "NameBlocks": {
+  "kind": "data",
+  "rva1005": "090D3C10",
+  "rva1004": "0929A790",
+  "votes": {
+   "0929A790": 34
+  },
+  "refs_tried": 40
+ },
+ "GUObjectArray": {
+  "kind": "data",
+  "rva1005": "0871EB28",
+  "rva1004": "088EB4A8",
+  "votes": {
+   "088EB4A8": 5
+  },
+  "refs_tried": 175
+ },
+ "ACharacterClass": {
+  "kind": "data",
+  "rva1005": "09176520",
+  "rva1004": null,
+  "votes": {},
+  "refs_tried": 27
+ },
+ "PlayerCharClass": {
+  "kind": "data",
+  "rva1005": "090F7700",
+  "rva1004": "092BE2E0",
+  "votes": {
+   "092BE2E0": 1,
+   "092BE318": 1
+  },
+  "refs_tried": 30
+ },
+ "DamageSrcClass": {
+  "kind": "data",
+  "rva1005": "090F0DB8",
+  "rva1004": null,
+  "votes": {},
+  "refs_tried": 27
+ },
+ "WeaponClass": {
+  "kind": "data",
+  "rva1005": "090F8328",
+  "rva1004": null,
+  "votes": {},
+  "refs_tried": 30
+ },
+ "WorldClass": {
+  "kind": "data",
+  "rva1005": "09179EE0",
+  "rva1004": "0933D958",
+  "votes": {
+   "0933D958": 6,
+   "093397A0": 2,
+   "09339848": 1
+  },
+  "refs_tried": 40
+ },
+ "SphereClass": {
+  "kind": "data",
+  "rva1005": "09179A38",
+  "rva1004": "092AEA80",
+  "votes": {
+   "092AEA80": 1
+  },
+  "refs_tried": 27
+ },
+ "CapsuleClass": {
+  "kind": "data",
+  "rva1005": "09176538",
+  "rva1004": null,
+  "votes": {},
+  "refs_tried": 27
+ },
+ "ShapeClass": {
+  "kind": "data",
+  "rva1005": "091795E0",
+  "rva1004": "0933D048",
+  "votes": {
+   "0933D048": 2
+  },
+  "refs_tried": 36
+ },
+ "DSCompClass": {
+  "kind": "data",
+  "rva1005": "090F0D28",
+  "rva1004": "092B7918",
+  "votes": {
+   "092B7918": 1
+  },
+  "refs_tried": 27
+ },
+ "ISMClass": {
+  "kind": "data",
+  "rva1005": "09176DA8",
+  "rva1004": "0933D528",
+  "votes": {
+   "0933D528": 1,
+   "0933A7B8": 1
+  },
+  "refs_tried": 27
+ },
+ "HISMClass": {
+  "kind": "data",
+  "rva1005": "09176CF8",
+  "rva1004": null,
+  "votes": {},
+  "refs_tried": 27
+ },
+ "FoliageClass": {
+  "kind": "data",
+  "rva1005": "09166CE0",
+  "rva1004": null,
+  "votes": {},
+  "refs_tried": 27
+ },
+ "MEClass": {
+  "kind": "data",
+  "rva1005": "091774B8",
+  "rva1004": "0933AF28",
+  "votes": {
+   "0933AF28": 2,
+   "0933AED8": 1
+  },
+  "refs_tried": 27
+ },
+ "ProcessEvent": {
+  "kind": "code",
+  "rva1005": "019981F0",
+  "rva1004": "008C03A4",
+  "pattern_len": 17
+ },
+ "SigSite": {
+  "kind": "code",
+  "rva1005": "010BE2DC",
+  "rva1004": "00FECDC8",
+  "pattern_len": 18
+ },
+ "WindHook": {
+  "kind": "code",
+  "rva1005": "0163AE06",
+  "rva1004": "011ABFAA",
+  "pattern_len": 29
+ }
+}

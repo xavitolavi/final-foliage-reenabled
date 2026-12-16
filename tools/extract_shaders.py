@@ -11,9 +11,10 @@ import os, subprocess, sys
 P = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(P, 'tools'))
 from shaderarc import ShaderArchive  # noqa: E402
+from gamever import path  # noqa: E402
 
-SRC = os.path.join(P, 'extract/shaders/End/Content/ShaderArchive-Global-PCD3D_SM6.ushaderbytecode')
-OUT = os.path.join(P, 'extract/shaders/ms')
+SRC = os.path.join(path(P, 'shaders'), 'End/Content/ShaderArchive-Global-PCD3D_SM6.ushaderbytecode')
+OUT = os.path.join(path(P, 'shaders'), 'ms')
 DXC = os.path.join(P, 'tools/dxc/bin/x64/dxc.exe')
 os.makedirs(os.path.join(OUT, 'll'), exist_ok=True)
 

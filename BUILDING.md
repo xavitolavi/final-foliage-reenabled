@@ -34,7 +34,10 @@ set FF7R_GAME=<game>
 python tools\gen_windpatch.py
 ```
 - `gen_winmm_proxy.py` reads the export table of your `System32\winmm.dll` and writes `winmm.def`, `winmm_proxy.asm` and `winmm_proxy.inc`.
-- `gen_windpatch.py` builds the wind-distance code cave from `patch_wind.py` against an unmodified `ff7rebirth_.exe` and writes `windpatch_data.inc`. The DLL writes it into the game's memory at startup.
+- `gen_windpatch.py` builds the wind-distance code cave from `patch_wind.py` against unmodified exes of both supported game builds (1.0.0.5 from `FF7R_GAME`, 1.0.0.4 from `FF7R_EXE_1004`, default `..\game_104\files\...`) and writes `windpatch_data.inc`. The DLL writes the cave for the running build into the game's memory at startup.
+
+### Game version 1.0.0.4
+The DLL carries a table per game build (`GAME_BUILDS` in `dll/FoliageBend.cpp`). The 1.0.0.4 files come from Steam with `..\game_104\get_104_files.ps1 -Manifest 6351449259010459507` (DepotDownloader; only the exe and `pakchunk0`, about 700 MB). `tools\port1004.py <exe 1.0.0.5> <exe 1.0.0.4>` finds each address in 1.0.0.4: every 1.0.0.5 instruction that references it becomes a byte pattern (relative operands wildcarded), and the 1.0.0.4 address most matches agree on wins. It writes `tools\port1004.json`. Classes and the object table aren't in the table for 1.0.0.4: the DLL finds them by name and structure at run time.
 
 ### Sign the DLL (recommended)
 ```
@@ -72,11 +75,22 @@ The pak holds the game's global shader archive, with the foliage mesh shaders pa
    cd ..
    ```
 
+### The 1.0.0.4 pak
+Set `FF_GAME=1004` and repeat steps 2-5 with the 1.0.0.4 archive extracted to `extract\shaders1004` (from `game_104\files\End\Content\Paks\pakchunk0-WindowsNoEditor.pak`). It should report 80 `MainInBasePass` and 180 `MainInPrePass` shaders OK. Pack `build\pak1004` as `build\zz_FinalFoliage_P_1004.pak`:
+```
+set FF_GAME=1004
+python tools\extract_shaders.py
+python tools\build_bend.py
+python tools\make_archive.py
+cd build
+..\tools\repak\repak.exe pack -q --version V11 -m "../../../" pak1004 zz_FinalFoliage_P_1004.pak
+```
+
 ## 3. The release zip
 ```
 python tools\make_release.py v1.0
 ```
-This writes `release\FinalFoliageReenabled_v1.0\` and the `.zip`. The zip mirrors the game folder (`End\Binaries\Win64\winmm.dll`, `End\Content\Paks\zz_FinalFoliage_P.pak`). There is no installer, and `ff7rebirth_.exe` is never touched. `FinalFoliage.ini` isn't shipped: the DLL writes the default one (`DEFAULT_INI` in `dll/foliage.inc`) on first run, so updates never overwrite a player's settings.
+This writes `release\FinalFoliageReenabled_v1.0\` and the `.zip`. The zip mirrors the game folder (`End\Binaries\Win64\winmm.dll`, `End\Content\Paks\zz_FinalFoliage_P.pak`); the 1.0.0.4 pak sits in `Game version 1.0.0.4 (beta)\End\Content\Paks\` with the same name, so 1.0.0.4 players copy it over the 1.0.0.5 one. There is no installer, and `ff7rebirth_.exe` is never touched. `FinalFoliage.ini` isn't shipped: the DLL writes the default one (`DEFAULT_INI` in `dll/foliage.inc`) on first run, so updates never overwrite a player's settings.
 
 ## What each part does
 | Part | Files | Purpose |

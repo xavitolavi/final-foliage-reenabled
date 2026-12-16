@@ -24,27 +24,51 @@
 #include <cctype>
 #include <algorithm>
 
-// ---------------------------------------------------------------- build-specific RVAs
-static constexpr uintptr_t RVA_GDynamicRHI      = 0x8F49BC0;  // FDynamicRHI* GDynamicRHI
-static constexpr uintptr_t RVA_ViewLayout       = 0x90BCAF0;  // FViewUniformShaderParameters layout (meta+0x30)
-static constexpr uintptr_t RVA_GUObjectArray    = 0x871EB28;  // FUObjectArray
-static constexpr uintptr_t RVA_ACharacterClass  = 0x9176520;  // UClass* cache for ACharacter
-static constexpr uintptr_t RVA_PlayerCharClass  = 0x90F7700;  // UClass* cache for AEndPlayerCharacter
+// ---------------------------------------------------------------- build-specific addresses
+// One entry per supported game build, picked at startup by the exe's PE TimeDateStamp + SizeOfImage and confirmed by the
+// signature bytes. 1.0.0.4 addresses were found with tools/port1004.py (code/reference patterns from 1.0.0.5) and
+// cross-checked (the signature site loads the ported View layout; the groups layouts match their name strings).
+// guObjArr 0 = found at run time by its structure; a class 0 = found at run time by name.
+#include "windpatch_data.inc"
+enum GameClassId { CLS_Character, CLS_PlayerChar, CLS_Weapon, CLS_DSComp, CLS_ISM, CLS_HISM, CLS_Foliage, CLS_ME, CLS_COUNT };
+static const char* const GAME_CLASS_NAMES[CLS_COUNT] = {
+    "Character", "EndPlayerCharacter", "EndWeaponSkeletalMeshActor", "EndBattleDamageSourceComponent",
+    "InstancedStaticMeshComponent", "HierarchicalInstancedStaticMeshComponent", "FoliageInstancedStaticMeshComponent",
+    "MassiveEnvironmentComponent" };
+struct GameBuild {
+    const char* name; uint32_t stamp, imageSize;
+    uint32_t gdynRhi;                    // FDynamicRHI* GDynamicRHI
+    uint32_t viewLayout;                 // FViewUniformShaderParameters layout (metadata + 0x30)
+    uint32_t renderGroupsLayout, cullGroupsLayout;   // MassiveEnvironmentRenderingGroups / CullingGroups layouts
+    uint32_t nameBlocks;                 // FNamePool::Blocks
+    uint32_t guObjArr;                   // FUObjectArray (0 = search)
+    uint32_t processEvent;               // UObject::ProcessEvent
+    uint32_t sigSite; uint8_t sig[11];   // lea r9,[rip+ViewLayout]; mov [rsp+28],ebx
+    uint32_t rhiRef[2]; uint8_t rhiRefBytes[2][7];   // two mov rcx,[rip+GDynamicRHI]
+    uint32_t cls[CLS_COUNT];             // static UClass* caches (0 = by name)
+    int groupsPosOff[2], groupsCount[2]; // RenderDataPositions offset / entries in the Rendering (0) / Culling (1) groups buffer
+    const WindPatch* wind; bool v10stub;
+};
+static const GameBuild GAME_BUILDS[] = {
+    { "1.0.0.5", 0x6A16CED2, 0x099D9000, 0x8F49BC0, 0x90BCAF0, 0x9094390, 0x90941B0, 0x90D3C10, 0x871EB28, 0x19981F0,
+      0x10BE2DC, { 0x4C, 0x8D, 0x0D, 0x0D, 0xE8, 0xFF, 0x07, 0x89, 0x5C, 0x24, 0x28 },
+      { 0x784A01, 0x784A7B }, { { 0x48, 0x8B, 0x0D, 0xB8, 0x51, 0x7C, 0x08 }, { 0x48, 0x8B, 0x0D, 0x3E, 0x51, 0x7C, 0x08 } },
+      { 0x9176520, 0x90F7700, 0x90F8328, 0x90F0D28, 0x9176DA8, 0x9176CF8, 0x9166CE0, 0x91774B8 },
+      { 0, 4096 }, { 128, 128 }, &WP_1005, true },
+    { "1.0.0.4", 0x68FD6FDE, 0x09BAD000, 0x91163B0, 0x92836D0, 0x925B670, 0x925B490, 0x929A790, 0, 0x08C03A4,
+      0x0FECDC8, { 0x4C, 0x8D, 0x0D, 0x01, 0x69, 0x29, 0x08, 0x89, 0x5C, 0x24, 0x28 },
+      { 0x792AE4, 0x792B56 }, { { 0x48, 0x8B, 0x0D, 0xC5, 0x38, 0x98, 0x08 }, { 0x48, 0x8B, 0x0D, 0x53, 0x38, 0x98, 0x08 } },
+      { 0, 0, 0, 0, 0, 0, 0, 0 },
+      { 0, 16384 }, { 256, 512 }, &WP_1004, false },
+};
+static const GameBuild* g_build = nullptr;
+static uintptr_t g_guObjRva = 0;     // FUObjectArray RVA (from the build table or the structure search)
+#define RVA_GDynamicRHI    (g_build->gdynRhi)
+#define RVA_ViewLayout     (g_build->viewLayout)
+#define RVA_GUObjectArray  (g_guObjRva)
+#define RVA_ProcessEvent   (g_build->processEvent)
+#define RVA_SigSite        (g_build->sigSite)
 static constexpr int       VT_CreateUniformBuffer = 0x118 / 8;
-// Milestone 3 diagnostics: attack (damage source) and weapon classes, world/level access
-static constexpr uintptr_t RVA_DamageSrcClass   = 0x90F0DB8;  // AEndBattleDamageSourceActor
-static constexpr uintptr_t RVA_WeaponClass      = 0x90F8328;  // AEndWeaponSkeletalMeshActor
-static constexpr uintptr_t RVA_WorldClass       = 0x9179EE0;  // UWorld
-static constexpr uintptr_t RVA_SphereClass      = 0x9179A38;  // USphereComponent
-static constexpr uintptr_t RVA_CapsuleClass     = 0x9176538;  // UCapsuleComponent
-static constexpr uintptr_t RVA_ShapeClass       = 0x91795E0;  // UShapeComponent
-static constexpr int OFF_World_PersistentLevel = 0x30;
-static constexpr int OFF_Level_Actors          = 0x98;     // TArray<AActor*> (UE 4.26 layout, verified in log)
-static constexpr int OFF_Shape_A               = 0x498;    // SphereRadius / CapsuleHalfHeight
-static constexpr int OFF_Shape_B               = 0x49C;    // CapsuleRadius
-// Signature check: bytes of the create-uniform-buffer call site that loads the View layout.
-static constexpr uintptr_t RVA_SigSite = 0x10BE2DC;           // lea r9,[rip+ViewLayout]; mov [rsp+28],ebx
-static const uint8_t SIG_BYTES[] = { 0x4C, 0x8D, 0x0D, 0x0D, 0xE8, 0xFF, 0x07, 0x89, 0x5C, 0x24, 0x28 };
 
 // ---------------------------------------------------------------- engine layout (UE 4.26)
 static constexpr int OFF_UObject_Flags = 0x08;     // EObjectFlags
@@ -92,19 +116,94 @@ static bool RdBytes(uintptr_t addr, void* out, size_t n) {
 // Renderer-pointer guard. The build check passes on other 1.0.0.5 builds (Epic) whose GDynamicRHI lives elsewhere, and a
 // blind vtable write there would corrupt memory. Two instructions that load GDynamicRHI (mov rcx,[rip+disp]) encode its
 // address in their displacement: if they don't match, the renderer hook is skipped. The vtable must also lie in the exe.
-static constexpr uintptr_t RVA_RhiRef[2] = { 0x784A01, 0x784A7B };
-static const uint8_t RHI_REF[2][7] = { { 0x48, 0x8B, 0x0D, 0xB8, 0x51, 0x7C, 0x08 }, { 0x48, 0x8B, 0x0D, 0x3E, 0x51, 0x7C, 0x08 } };
 static bool RhiRefOk() {
     for (int i = 0; i < 2; ++i) {
         uint8_t b[7];
-        __try { memcpy(b, reinterpret_cast<const void*>(g_base + RVA_RhiRef[i]), 7); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-        if (memcmp(b, RHI_REF[i], 7) != 0) return false;
+        __try { memcpy(b, reinterpret_cast<const void*>(g_base + g_build->rhiRef[i]), 7); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        if (memcmp(b, g_build->rhiRefBytes[i], 7) != 0) return false;
     }
     return true;
 }
 static bool InExe(uintptr_t p) {
     auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(g_base + reinterpret_cast<IMAGE_DOS_HEADER*>(g_base)->e_lfanew);
     return p >= g_base && p < g_base + nt->OptionalHeader.SizeOfImage;
+}
+
+// GUObjectArray by structure (builds without a known address): FUObjectArray in a writable section, whose ObjObjects
+// (+0x10) is { Objects**, PreAllocated*, MaxElements, NumElements, MaxChunks, NumChunks } with 65536 objects per chunk,
+// and whose first objects carry their own index (UObjectBase::InternalIndex, +0x0C).
+static uintptr_t FindGUObjectArray(uintptr_t base) {
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    auto* sec = IMAGE_FIRST_SECTION(nt);
+    for (unsigned s = 0; s < nt->FileHeader.NumberOfSections; ++s, ++sec) {
+        if (!(sec->Characteristics & IMAGE_SCN_MEM_WRITE)) continue;
+        uintptr_t lo = base + sec->VirtualAddress, hi = lo + sec->Misc.VirtualSize;
+        for (uintptr_t a = lo; a + 0x30 <= hi; a += 8) {
+            __try {
+                const int32_t* f = reinterpret_cast<const int32_t*>(a + 0x20);
+                int32_t mx = f[0], num = f[1], mxc = f[2], nc = f[3];
+                if (num < 1000 || num > mx || mx > 0x4000000 || nc != (num + 65535) / 65536 || mxc < nc || mxc > 1024) continue;
+                uintptr_t chunks = *reinterpret_cast<const uintptr_t*>(a + 0x10);
+                if (chunks < 0x10000 || (chunks & 7)) continue;
+                uintptr_t c0 = *reinterpret_cast<const uintptr_t*>(chunks);
+                if (c0 < 0x10000 || (c0 & 7)) continue;
+                bool ok = true;
+                for (int i = 1; i < 6 && ok; ++i) {
+                    uintptr_t obj = *reinterpret_cast<const uintptr_t*>(c0 + 24 * i);
+                    ok = obj >= 0x10000 && !(obj & 7) && *reinterpret_cast<const int32_t*>(obj + 0x0C) == i;
+                }
+                if (ok) return a;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------- game classes
+// The build's static UClass* cache where it has one (1.0.0.5); otherwise the UClass object of that name, found once in
+// the object table (all wanted names in one pass, at most every 2 s until every class is loaded).
+static bool ObjName(uintptr_t obj, char* out, size_t n);
+static bool FindNamePool();
+static uintptr_t g_nameBlocks = 0;   // address of FNamePool::Blocks[0]
+static uintptr_t g_classByName[CLS_COUNT];
+static std::atomic<ULONGLONG> g_classTry{0};
+static void ResolveClassesByName() {
+    if (!g_nameBlocks && !FindNamePool()) return;
+    uintptr_t arr = g_base + RVA_GUObjectArray + 0x10, chunks; int32_t num;
+    if (!Rd(arr, chunks) || !Rd(arr + 0x14, num) || !chunks) return;
+    static uintptr_t classClass = 0;   // UClass of UClass objects ("Class")
+    char nm[128];
+    for (int32_t i = 0; i < num; ++i) {
+        uintptr_t chunk, obj, cls;
+        if (!Rd(chunks + 8 * (i / 65536), chunk) || !chunk || !Rd(chunk + 24 * (i % 65536), obj) || !obj) continue;
+        if (!Rd(obj + OFF_UObject_Class, cls) || !cls) continue;
+        if (!classClass) { if (!ObjName(cls, nm, sizeof(nm)) || strcmp(nm, "Class")) continue; classClass = cls; }
+        else if (cls != classClass) continue;
+        if (!ObjName(obj, nm, sizeof(nm))) continue;
+        for (int k = 0; k < CLS_COUNT; ++k) if (!g_classByName[k] && !strcmp(nm, GAME_CLASS_NAMES[k])) g_classByName[k] = obj;
+    }
+}
+static uintptr_t GameClass(int id) {
+    if (g_build->cls[id]) { uintptr_t c = 0; Rd(g_base + g_build->cls[id], c); return c; }
+    if (!g_classByName[id]) {
+        ULONGLONG now = GetTickCount64(), last = g_classTry.load();
+        if (now - last > 2000 && g_classTry.compare_exchange_strong(last, now)) ResolveClassesByName();
+    }
+    return g_classByName[id];
+}
+// builds with static caches: check that the by-name lookup finds the same classes (it is what other builds rely on)
+static void ClassSelfTest() {
+    bool all = true;
+    for (int k = 0; k < CLS_COUNT; ++k) if (g_build->cls[k]) { uintptr_t c = 0; Rd(g_base + g_build->cls[k], c); all &= c != 0; }
+    if (!all) return;
+    ResolveClassesByName();
+    int same = 0; char bad[512] = "";
+    for (int k = 0; k < CLS_COUNT; ++k) {
+        uintptr_t c = 0; Rd(g_base + g_build->cls[k], c);
+        if (c == g_classByName[k]) ++same;
+        else { size_t l = strlen(bad); snprintf(bad + l, sizeof(bad) - l, " %s", GAME_CLASS_NAMES[k]); }
+    }
+    Log("class self-test: %d of %d found by name%s%s", same, (int)CLS_COUNT, same == CLS_COUNT ? "" : ", differ:", bad);
 }
 
 // ---------------------------------------------------------------- character cache (written by scanner)
@@ -146,8 +245,8 @@ static bool ActorPos(uintptr_t obj, float out[3]) {
 
 static void ScanObjects(bool verbose) {
     uintptr_t charCls = 0, playerCls = 0;
-    Rd(g_base + RVA_ACharacterClass, charCls);
-    Rd(g_base + RVA_PlayerCharClass, playerCls);
+    charCls = GameClass(CLS_Character);
+    playerCls = GameClass(CLS_PlayerChar);
     if (!charCls) return;
     uintptr_t arr = g_base + RVA_GUObjectArray + 0x10, chunks; int32_t num;
     if (!Rd(arr, chunks) || !Rd(arr + 0x14, num) || !chunks || num <= 0) return;
@@ -198,7 +297,6 @@ static void ChoosePositionMode() {
 // short-lived "gust" points are dropped along its path (blade centre from the component's world Bounds). Each gust
 // carries the horizontal swing direction (or none = radial push for mostly vertical swings) and a strength that fades
 // out over GUST_LIFE_MS, so grass leans with the swing and springs back.
-static constexpr uintptr_t RVA_DSCompClass = 0x90F0D28;   // UEndBattleDamageSourceComponent (diagnostics)
 static constexpr int   ATTACK_SLOTS = 10;
 static constexpr int   OFF_View_Attack = 79 * 16;            // View regs 79..98 (Prev* matrices, unused by all shaders)
 static constexpr float GUST_LIFE_MS = 450.f, GUST_MIN_SPEED = 600.f, GUST_FULL_SPEED = 3000.f, GUST_RADIUS = 160.f;
@@ -214,16 +312,16 @@ static std::atomic<uint32_t> g_gustsEmitted{0};
 
 static void ScanWeaponsAndDamageSources(bool verbose) {
     uintptr_t weaponCls = 0, dsCls = 0;
-    Rd(g_base + RVA_WeaponClass, weaponCls); Rd(g_base + RVA_DSCompClass, dsCls);
+    weaponCls = GameClass(CLS_Weapon); dsCls = GameClass(CLS_DSComp);
     uintptr_t arr = g_base + RVA_GUObjectArray + 0x10, chunks; int32_t num;
     if (!Rd(arr, chunks) || !Rd(arr + 0x14, num) || !chunks) return;
     uintptr_t curDs[256]; int nCur = 0; int nw = 0;
     uintptr_t ismCls = 0, hismCls = 0, folCls = 0, meCls = 0;
-    Rd(g_base + 0x9176DA8, ismCls); Rd(g_base + 0x9176CF8, hismCls); Rd(g_base + 0x9166CE0, folCls); Rd(g_base + 0x91774B8, meCls);
+    ismCls = GameClass(CLS_ISM); hismCls = GameClass(CLS_HISM); folCls = GameClass(CLS_Foliage); meCls = GameClass(CLS_ME);
     int nIsm = 0, nHism = 0, nFol = 0, nIsmNear = 0, nMe = 0;
     float player[3] = {}; bool havePlayer = false;
     {   // first party-class character position = player reference
-        uintptr_t playerCls = 0; Rd(g_base + RVA_PlayerCharClass, playerCls);
+        uintptr_t playerCls = GameClass(CLS_PlayerChar);
         const CacheBuf& c = g_cache[g_cacheFront.load()];
         for (int k = 0; k < c.n && !havePlayer; ++k) {
             uintptr_t cls; if (Rd(c.e[k].obj + OFF_UObject_Class, cls) && IsChildOf(cls, playerCls)) havePlayer = ActorPos(c.e[k].obj, player);
@@ -431,16 +529,15 @@ static void FillView(uint8_t* v) {
 
 static void OnGroupsUB(int kind, const uint8_t* c);
 static void OnGroupsCaller(uintptr_t ret, uintptr_t callerRsp);
-static constexpr uintptr_t RVA_RenderingGroupsLayoutFwd = 0x9094360 + 0x30, RVA_CullingGroupsLayoutFwd = 0x9094180 + 0x30;
 
 static void* __fastcall HookCreateUB(void* self, void* ret, const void* contents, const void* layout, uint32_t usage, uint32_t validation) {
     uintptr_t lay = reinterpret_cast<uintptr_t>(layout);
     if (contents && lay == g_base + RVA_ViewLayout) {
         __try { FillView((uint8_t*)const_cast<void*>(contents)); g_viewWrites.fetch_add(1); }
         __except (EXCEPTION_EXECUTE_HANDLER) {}
-    } else if (contents && (lay == g_base + RVA_RenderingGroupsLayoutFwd || lay == g_base + RVA_CullingGroupsLayoutFwd)) {
+    } else if (contents && (lay == g_base + g_build->renderGroupsLayout || lay == g_base + g_build->cullGroupsLayout)) {
         __try {
-            OnGroupsUB(lay == g_base + RVA_RenderingGroupsLayoutFwd ? 0 : 1, (uint8_t*)const_cast<void*>(contents));
+            OnGroupsUB(lay == g_base + g_build->renderGroupsLayout ? 0 : 1, (uint8_t*)const_cast<void*>(contents));
             uintptr_t* ra = (uintptr_t*)_AddressOfReturnAddress();
             OnGroupsCaller(*ra, (uintptr_t)(ra + 1));
         }
@@ -467,12 +564,10 @@ static int InstallHook() {   // 1 installed, 0 renderer not up yet, -1 refused
 
 // ---------------------------------------------------------------- FName decoding + material-group diagnostics
 // FNamePool (UE 4.26): Blocks[] of entries; entry = uint16 header (bIsWide:1, probe:5, Len:10) + chars, stride 2.
-static uintptr_t g_nameBlocks = 0;   // address of Blocks[0]
-
 static bool FindNamePool() {
-    // FNamePool::Blocks at a fixed RVA for this build; entry = [u32][u16 header: len = h>>6, wide = h&1][chars], stride 4
-    uintptr_t b0; if (!Rd(g_base + 0x90D3C10, b0) || !b0) { Log("name pool not ready"); return false; }
-    g_nameBlocks = g_base + 0x90D3C10;
+    // FNamePool::Blocks at a fixed RVA per build; entry = [u32][u16 header: len = h>>6, wide = h&1][chars], stride 4
+    uintptr_t b0; if (!Rd(g_base + g_build->nameBlocks, b0) || !b0) { Log("name pool not ready"); return false; }
+    g_nameBlocks = g_base + g_build->nameBlocks;
     return true;
 }
 
@@ -525,22 +620,28 @@ static void SetCamPos(const float* cam) { AcquireSRWLockExclusive(&g_camLock); m
 
 static DWORD WINAPI MainThread(LPVOID) {
     g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    uint8_t sig[sizeof(SIG_BYTES)];
-    if (!RdBytes(g_base + RVA_SigSite, sig, sizeof(sig)) || memcmp(sig, SIG_BYTES, sizeof(sig)) != 0) {
-        Log("game build mismatch at RVA %#llx - Final Foliage Reenabled disabled (game update?)", (unsigned long long)RVA_SigSite);
-        return 0;
-    }
-    Log("Final Foliage Reenabled v1.2.1 running, base=%p", (void*)g_base);
+    Log("Final Foliage Reenabled v1.3.0-beta running, base=%p", (void*)g_base);
     if (!RhiRefOk()) { Log("renderer pointer not where this game build keeps it (Epic or another build?) - plant bending off, the game runs unmodified"); return 0; }
+    for (int tries = 0; !g_guObjRva; ++tries) {   // builds without a known address: find the object table
+        if (tries == 600) { Log("object table (GUObjectArray) not found - plant bending off"); return 0; }
+        uintptr_t a = FindGUObjectArray(g_base);
+        if (a) { g_guObjRva = a - g_base; Log("object table found at +0x%llX", (unsigned long long)g_guObjRva); break; }
+        Sleep(1000);
+    }
     for (int r; (r = InstallHook()) <= 0; Sleep(200)) if (r < 0) return 0;
     // log the class chain once so the SuperStruct offset can be verified
     for (int tries = 0; tries < 600; ++tries) {
-        uintptr_t player = 0, chr = 0;
-        Rd(g_base + RVA_PlayerCharClass, player); Rd(g_base + RVA_ACharacterClass, chr);
+        uintptr_t player = GameClass(CLS_PlayerChar), chr = GameClass(CLS_Character);
         if (player && chr) {
             uintptr_t c = player; int depth = -1;
             for (int i = 0; i < 64 && c; ++i) { if (c == chr) { depth = i; break; } if (!Rd(c + OFF_UStruct_Super, c)) break; }
             Log("class check: AEndPlayerCharacter=%p ACharacter=%p, ACharacter is ancestor at depth %d", (void*)player, (void*)chr, depth);
+            if (g_build->guObjArr) {   // known build: check what other builds rely on (object table search, classes by name)
+                uintptr_t a = FindGUObjectArray(g_base);
+                Log("object table self-test: structure search %s (+0x%llX)", a == g_base + g_guObjRva ? "matches" : "DIFFERS",
+                    (unsigned long long)(a ? a - g_base : 0));
+                ClassSelfTest();
+            }
             break;
         }
         Sleep(500);
@@ -561,12 +662,21 @@ static DWORD WINAPI MainThread(LPVOID) {
     }
 }
 
-// true when the running exe is the supported game build (bounds-checked, safe before the game starts)
+// picks the build table entry for the running exe (PE stamp + image size, then the signature bytes; safe before the
+// game starts). Logs the exe's stamp when it is not a supported build.
 static bool IsSupportedBuild(uintptr_t base) {
     auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
     uintptr_t size = nt->OptionalHeader.SizeOfImage;
-    if (RVA_SigSite + sizeof(SIG_BYTES) > size || WP_HOOK_RVA + sizeof(WP_HOOK_ORIG) > size || WP_CAVE_RVA + sizeof(WP_CAVE) > size) return false;
-    return memcmp(reinterpret_cast<void*>(base + RVA_SigSite), SIG_BYTES, sizeof(SIG_BYTES)) == 0;
+    for (const GameBuild& b : GAME_BUILDS) {
+        if (nt->FileHeader.TimeDateStamp != b.stamp || size != b.imageSize) continue;
+        if (b.sigSite + sizeof(b.sig) > size || b.wind->hookRva + sizeof(b.wind->hookOrig) > size || b.wind->caveRva + sizeof(b.wind->cave) > size) return false;
+        if (memcmp(reinterpret_cast<void*>(base + b.sigSite), b.sig, sizeof(b.sig)) != 0) { Log("game build %s: signature bytes differ", b.name); return false; }
+        g_build = &b; g_guObjRva = b.guObjArr;
+        Log("game build %s", b.name);
+        return true;
+    }
+    Log("game exe: TimeDateStamp %08X, image size %08X - not a supported build", nt->FileHeader.TimeDateStamp, (unsigned)size);
+    return false;
 }
 
 BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID) {
@@ -584,7 +694,7 @@ BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID) {
         if (slash) wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - path), L"FinalFoliage.log");
         g_log = _wfopen(path, L"w");
         GetModuleFileNameW(mod, path, MAX_PATH);
-        Log("Final Foliage Reenabled v1.2.1 loaded as %ls", slash ? wcsrchr(path, L'\\') + 1 : path);
+        Log("Final Foliage Reenabled v1.3.0-beta loaded as %ls", slash ? wcsrchr(path, L'\\') + 1 : path);
         g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
         if (!IsSupportedBuild(g_base)) {
             Log("this game version is not supported (game update?) - Final Foliage Reenabled is off, the game runs unmodified");

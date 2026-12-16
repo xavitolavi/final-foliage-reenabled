@@ -4,7 +4,7 @@
 // game's entry point runs. Every winmm export is a one-instruction stub (winmm_proxy.asm) that jumps through
 // g_winmmFn into the real System32\winmm.dll. The game exe on disk is never modified.
 #include "winmm_proxy.inc"
-#include "windpatch_data.inc"
+// windpatch_data.inc (one cave per game build) is included by FoliageBend.cpp, before the build table
 
 extern "C" void* g_winmmFn[WINMM_EXPORTS] = {};
 static uint32_t WinmmUnresolved() { return 0; }   // for an export this Windows version lacks (never called by the game)
@@ -67,9 +67,10 @@ static void SetWindReach(float meters, bool sway = true) {
 static void ApplyWindPatch(uintptr_t base, float meters) {
     if (meters < 0.f) meters = 0.f;
     auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
-    uint8_t* hook = reinterpret_cast<uint8_t*>(base + WP_HOOK_RVA);
-    uint8_t* cave = reinterpret_cast<uint8_t*>(base + WP_CAVE_RVA);
-    uint8_t jmp[sizeof(WP_HOOK_ORIG)];
+    const WindPatch& wp = *g_build->wind;
+    uint8_t* hook = reinterpret_cast<uint8_t*>(base + wp.hookRva);
+    uint8_t* cave = reinterpret_cast<uint8_t*>(base + wp.caveRva);
+    uint8_t jmp[sizeof(wp.hookOrig)];
     jmp[0] = 0xE9;
     int32_t rel = static_cast<int32_t>(reinterpret_cast<intptr_t>(cave) - (reinterpret_cast<intptr_t>(hook) + 5));
     memcpy(jmp + 1, &rel, 4); memset(jmp + 5, 0x90, sizeof(jmp) - 5);
@@ -77,7 +78,7 @@ static void ApplyWindPatch(uintptr_t base, float meters) {
     // An earlier test build used an installer that patched the exe on disk: its entry point runs a stub that loads
     // FinalFoliage.dll. Switch that stub off for this session so the mod can't run twice (it becomes a plain jump to
     // the real entry point).
-    if (nt->OptionalHeader.AddressOfEntryPoint == WP_V10_STUB_RVA) {
+    if (g_build->v10stub && nt->OptionalHeader.AddressOfEntryPoint == WP_V10_STUB_RVA) {
         uint8_t* stub = reinterpret_cast<uint8_t*>(base + WP_V10_STUB_RVA);
         uint8_t j[5] = { 0xE9 };
         int32_t r = static_cast<int32_t>(static_cast<intptr_t>(base + WP_ENTRY_RVA) - (reinterpret_cast<intptr_t>(stub) + 5));
@@ -87,15 +88,15 @@ static void ApplyWindPatch(uintptr_t base, float meters) {
                 "session; to restore the original exe, use Steam > Properties > Installed Files > Verify integrity.");
     }
 
-    if (memcmp(hook, WP_HOOK_ORIG, sizeof(WP_HOOK_ORIG)) == 0) {          // unmodified exe: the cave must be empty padding
-        for (size_t i = 0; i < sizeof(WP_CAVE); ++i)
+    if (memcmp(hook, wp.hookOrig, sizeof(wp.hookOrig)) == 0) {          // unmodified exe: the cave must be empty padding
+        for (size_t i = 0; i < sizeof(wp.cave); ++i)
             if (cave[i]) { Log("wind distance: code cave in use by something else - not changed"); return; }
     } else if (memcmp(hook, jmp, sizeof(jmp)) != 0) {                      // neither original nor the old installer's patch
         Log("wind distance: unexpected code at the hook (another mod?) - not changed");
         return;
     }
-    uint8_t buf[sizeof(WP_CAVE)];
-    memcpy(buf, WP_CAVE, sizeof(buf));
+    uint8_t buf[sizeof(wp.cave)];
+    memcpy(buf, wp.cave, sizeof(buf));
     uint32_t b = WindLimitBits(meters);
     for (uint32_t o : WP_LIMIT_OFF) memcpy(buf + o, &b, 4);
     if (!WriteCode(cave, buf, sizeof(buf)) || !WriteCode(hook, jmp, sizeof(jmp))) { Log("wind distance: VirtualProtect failed - not changed"); return; }

@@ -1,8 +1,10 @@
 """Generate dll/windpatch_data.inc: the wind-distance code cave from patch_wind.py, for the DLL to write into
-the game's memory at startup (ff7rebirth_.exe on disk is never modified).
+the game's memory at startup (ff7rebirth_.exe on disk is never modified). One cave per supported game build.
 
 The cave only uses RIP-relative addressing, so bytes built for the default image base work at any ASLR base.
-usage: python tools/gen_windpatch.py      (needs an unmodified ff7rebirth_.exe: FF7R_GAME or FF7R_ORIGINAL_EXE)"""
+usage: python tools/gen_windpatch.py
+  needs unmodified exes: 1.0.0.5 from FF7R_GAME (game folder) or FF7R_ORIGINAL_EXE, 1.0.0.4 from FF7R_EXE_1004
+  (default ../game_104/files/End/Binaries/Win64/ff7rebirth_.exe, see game_104/get_104_files.ps1)"""
 import os, struct, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -11,40 +13,69 @@ import patch_wind as pw  # noqa: E402
 
 GAME = os.environ.get('FF7R_GAME', r'C:\Program Files (x86)\Steam\steamapps\common\FINAL FANTASY VII REBIRTH')
 w64 = os.path.join(GAME, r'End\Binaries\Win64')
-EXE = next((p for p in (os.environ.get('FF7R_ORIGINAL_EXE', ''),
-                        os.path.join(w64, 'ff7rebirth_.exe.finalfoliage-original'),
-                        os.path.join(w64, 'ff7rebirth_.exe')) if p and os.path.exists(p)), None)
-assert EXE, 'set FF7R_GAME (game folder) or FF7R_ORIGINAL_EXE (unmodified ff7rebirth_.exe)'
-data = open(EXE, 'rb').read()
-pe = pw.PE(bytearray(data))
-assert pe.base == 0x140000000, hex(pe.base)
-o = pe.va2off(pw.HOOK_VA)
-assert data[o:o + len(pw.HOOK_ORIG)] == pw.HOOK_ORIG, 'exe is modified or a different game build'
-t = pe.secs['.text']
-assert t['vsz'] == pw.TEXT_VSIZE_ORIG, 'exe is modified or a different game build'
+EXE_1005 = next((p for p in (os.environ.get('FF7R_ORIGINAL_EXE', ''),
+                             os.path.join(w64, 'ff7rebirth_.exe.finalfoliage-original'),
+                             os.path.join(w64, 'ff7rebirth_.exe')) if p and os.path.exists(p)), None)
+EXE_1004 = os.environ.get('FF7R_EXE_1004', os.path.join(ROOT, r'..\game_104\files\End\Binaries\Win64\ff7rebirth_.exe'))
+assert EXE_1005, 'set FF7R_GAME (game folder) or FF7R_ORIGINAL_EXE (unmodified ff7rebirth_.exe)'
+assert os.path.exists(EXE_1004), 'set FF7R_EXE_1004 (unmodified 1.0.0.4 ff7rebirth_.exe)'
 
+# per build: hook site (mov rcx,[rbx+8]; lea rax,[rip+X]) and the vtable of the plant-record resource array class.
+# 1.0.0.4 values found with tools/port1004.py (hook: code pattern; vtable: reference pattern, slots checked below).
+BUILDS = {
+    '1005': dict(exe=EXE_1005, hook=pw.HOOK_VA - 0x140000000, vtable=pw.VTABLE - 0x140000000, text_vsize=pw.TEXT_VSIZE_ORIG),
+    '1004': dict(exe=EXE_1004, hook=0x11ABFAA, vtable=0x5814A38, text_vsize=0x571142A),
+}
 SENTINEL = 0x7A5C3E1D   # placeholder limit, located below and replaced at runtime
-cave_va = pe.base + t['va'] + pw.CAVE_TEXT_OFFSET
-cave = pw.build_cave(cave_va, SENTINEL)
-sent = struct.pack('<I', SENTINEL)
-lim = [i for i in range(len(cave) - 3) if cave[i:i + 4] == sent]
-assert len(lim) == 2, lim
-assert pw.CAVE_TEXT_OFFSET + len(cave) <= pw.LOADER_TEXT_OFFSET
 
-rva = lambda va: va - pe.base
+
+def build(name, exe, hook, vtable, text_vsize):
+    data = open(exe, 'rb').read()
+    pe = pw.PE(bytearray(data))
+    assert pe.base == 0x140000000, hex(pe.base)
+    va = lambda rva: pe.base + rva
+    t, ds = pe.secs['.text'], pe.secs['.data']
+    assert t['vsz'] == text_vsize, '%s: exe is modified or a different game build' % name
+    o = pe.va2off(va(hook)); orig = data[o:o + 11]
+    assert orig[:7] == bytes.fromhex('488b4b08488d05'), '%s: unexpected code at the hook' % name
+    slot1, slot2 = struct.unpack_from('<QQ', data, pe.va2off(va(vtable)) + 8)
+    assert data[pe.va2off(slot1):pe.va2off(slot1) + 5] == pw.VTABLE_SLOT1, '%s: resource-array vtable differs' % name
+    assert data[pe.va2off(slot2):pe.va2off(slot2) + 4] == pw.VTABLE_SLOT2, '%s: resource-array vtable differs' % name
+    # cave: zero padding after .text's VirtualSize (same page); counters: zero tail of .data's last page
+    cave_off = (t['vsz'] + 7) & ~7
+    stats = (ds['va'] + ds['vsz'] + 15) & ~15
+    assert stats + 0x30 <= ((ds['va'] + ds['vsz'] + 0xFFF) & ~0xFFF), '%s: no room for the counters' % name
+    pw.HOOK_RET = va(hook + 11)
+    pw.HOOK_LEA_TARGET = va(hook + 11) + struct.unpack_from('<i', orig, 7)[0]
+    pw.VTABLE = va(vtable)
+    pw.STATS_VA = va(stats)
+    cave = pw.build_cave(va(t['va'] + cave_off), SENTINEL)
+    assert cave_off + len(cave) <= t['rsz'], '%s: cave does not fit in .text padding' % name
+    assert all(b == 0 for b in data[t['raw'] + cave_off:t['raw'] + cave_off + len(cave)]), '%s: cave area not empty' % name
+    sent = struct.pack('<I', SENTINEL)
+    lim = [i for i in range(len(cave) - 3) if cave[i:i + 4] == sent]
+    assert len(lim) == 2, lim
+    return dict(hook=hook, orig=orig, cave_rva=t['va'] + cave_off, cave=cave, lim=lim)
+
+
 hexs = lambda b: ', '.join('0x%02X' % x for x in b)
+res = {k: build(k, **v) for k, v in BUILDS.items()}
+n = len(res['1005']['cave'])
+assert all(len(r['cave']) == n for r in res.values()) and all(r['lim'] == res['1005']['lim'] for r in res.values())
 out = os.path.join(ROOT, 'dll', 'windpatch_data.inc')
 with open(out, 'w', newline='\r\n') as f:
-    f.write('// generated by tools/gen_windpatch.py - do not edit (game build sha256 752807180c4e...)\n')
-    f.write('static constexpr uint32_t WP_HOOK_RVA = 0x%X;\n' % rva(pw.HOOK_VA))
-    f.write('static const uint8_t WP_HOOK_ORIG[%d] = { %s };\n' % (len(pw.HOOK_ORIG), hexs(pw.HOOK_ORIG)))
-    f.write('static constexpr uint32_t WP_CAVE_RVA = 0x%X;\n' % (t['va'] + pw.CAVE_TEXT_OFFSET))
-    f.write('static const uint8_t WP_CAVE[%d] = {\n' % len(cave))
-    for i in range(0, len(cave), 16):
-        f.write('    %s,\n' % hexs(cave[i:i + 16]))
-    f.write('};\n')
-    f.write('static constexpr uint32_t WP_LIMIT_OFF[2] = { %d, %d };   // offsets of the two limit constants in WP_CAVE\n' % tuple(lim))
-    f.write('// an earlier test installer patched the exe on disk: entry point -> stub that LoadLibraryA("FinalFoliage.dll")\n')
+    f.write('// generated by tools/gen_windpatch.py - do not edit (one cave per game build: 1.0.0.5, 1.0.0.4)\n')
+    f.write('struct WindPatch { uint32_t hookRva; uint8_t hookOrig[11]; uint32_t caveRva; uint8_t cave[%d]; };\n' % n)
+    for k, r in res.items():
+        f.write('static const WindPatch WP_%s = { 0x%X, { %s }, 0x%X, {\n' % (k, r['hook'], hexs(r['orig']), r['cave_rva']))
+        for i in range(0, n, 16):
+            f.write('    %s,\n' % hexs(r['cave'][i:i + 16]))
+        f.write('} };\n')
+    f.write('static constexpr uint32_t WP_LIMIT_OFF[2] = { %d, %d };   // offsets of the two limit constants in the cave\n' % tuple(res['1005']['lim']))
+    f.write('// 1.0.0.5 only: an earlier test installer patched the exe on disk: entry point -> stub that LoadLibraryA("FinalFoliage.dll")\n')
+    t = pw.PE(bytearray(open(EXE_1005, 'rb').read())).secs['.text']
     f.write('static constexpr uint32_t WP_V10_STUB_RVA = 0x%X;\n' % (t['va'] + pw.LOADER_TEXT_OFFSET))
     f.write('static constexpr uint32_t WP_ENTRY_RVA = 0x%X;\n' % pw.ENTRY_RVA_ORIG)
-print('wrote', out, '- cave', len(cave), 'bytes, limits at', lim)
+for k, r in res.items():
+    print('%s: hook %08X cave %08X (%d bytes), limits at %s' % (k, r['hook'], r['cave_rva'], n, r['lim']))
+print('wrote', out)

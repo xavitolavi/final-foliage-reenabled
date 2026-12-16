@@ -324,9 +324,108 @@ static float g_camPos[3]; static SRWLOCK g_camLock = SRWLOCK_INIT;
 static uintptr_t g_meCompClass = 0;
 static std::atomic<uint32_t> g_groupsTagged{0}, g_groupsEntries{0};
 
+// ---- MassiveEnvironment object layout (Square Enix classes, not reflected)
+// Offsets measured on game 1.0.0.5. The first loaded component checks them (any build); a value that doesn't look right
+// is searched for nearby, and the result is logged, so another game build adapts if its classes moved.
+static int OFF_ME_RDS = 0x288;       // component: TArray<render data*>
+static int OFF_RD_COV = 0x38;        // render data: TArray<UTexture*> coverage textures (one per material)
+static int OFF_RD_BOUNDS = 0x60;     // render data: float min[3], max[3]
+static int OFF_RD_CP = 0x6D0, OFF_RD_CPCOUNT = 0x88, OFF_RD_HASH = 0x80;   // CPU copy of the plants (32-byte entries)
+static int g_rdLayout = 0;           // 0 = not checked yet, 1 = usable, -1 = not found (foliage classes off)
+static bool g_cpLayoutOk = true;     // touch effects need the CPU plant copy
+static bool PlausibleCP(const uint8_t* e, const float ext[3]);
+
+static bool BoundsAt(uintptr_t rd, int off, float b[6]) {
+    if (!RdBytes(rd + off, b, 24)) return false;
+    for (int i = 0; i < 6; ++i) if (!std::isfinite(b[i]) || fabsf(b[i]) > 1e8f) return false;
+    float ext = 0;
+    for (int i = 0; i < 3; ++i) { if (b[i] > b[i + 3] || b[i + 3] - b[i] > 1e6f) return false; ext += b[i + 3] - b[i]; }
+    return ext > 1.f;
+}
+// coverage textures: a TArray with one entry per material; entries may be empty (materials without coverage).
+// Returns how many of the first 16 entries are coverage-like textures (name ends in "_A"), -1 if it isn't such a list.
+static int CovAt(uintptr_t rd, int off) {
+    uintptr_t arr = 0; int32_t n = 0, mx = 0;
+    if (!Rd(rd + off, arr) || !Rd(rd + off + 8, n) || !Rd(rd + off + 12, mx) || n < 0 || n > mx || mx > 4096) return -1;
+    if (n == 0) return 0;                  // empty list (plant group without coverage textures)
+    if (!arr || (arr & 7)) return -1;
+    char nm[160], cn[96]; uintptr_t tex = 0; int alpha = 0;
+    for (int m = 0; m < n && m < 16; ++m) {
+        if (!Rd(arr + 8 * m, tex)) return -1;
+        if (!tex) continue;
+        if (!ObjName(tex, nm, sizeof(nm))) return -1;
+        ClassName(tex, cn, sizeof(cn)); if (!strstr(cn, "Texture")) return -1;
+        size_t l = strlen(nm); if (l > 2 && !strcmp(nm + l - 2, "_A")) ++alpha;
+    }
+    return alpha;
+}
+static bool CpAt(uintptr_t rd, int cpOff, int cntOff, const float b[6]) {
+    uintptr_t cp = 0; int32_t n = 0;
+    if (!Rd(rd + cpOff, cp) || !Rd(rd + cntOff, n) || !cp || (cp & 3) || n <= 0 || n > 4000000) return false;
+    float ext[3] = { (b[3] - b[0]) * 0.5f, (b[4] - b[1]) * 0.5f, (b[5] - b[2]) * 0.5f };
+    int k = n < 16 ? n : 16, ok = 0; uint8_t e[32];
+    for (int i = 0; i < k; ++i) if (RdBytes(cp + 32ull * i, e, 32) && PlausibleCP(e, ext)) ++ok;
+    return ok * 4 >= k * 3;
+}
+static bool RdsAt(uintptr_t comp, int off, uintptr_t* rds, int& nOut) {
+    uintptr_t arr = 0; int32_t n = 0, mx = 0;
+    if (!Rd(comp + off, arr) || !Rd(comp + off + 8, n) || !Rd(comp + off + 12, mx) || !arr || n <= 0 || n > mx || mx > 4096) return false;
+    nOut = 0; float b[6];
+    for (int k = 0; k < n && nOut < 4; ++k) {
+        uintptr_t rd = 0; if (!Rd(arr + 8 * k, rd) || !rd || (rd & 7)) return false;
+        if (!BoundsAt(rd, OFF_RD_BOUNDS, b) && CovAt(rd, OFF_RD_COV) < 0) return false;
+        rds[nOut++] = rd;
+    }
+    return nOut > 0;
+}
+// returns false while this component can't tell (no render datas yet)
+static bool DetectRdLayout(uintptr_t comp) {
+    uintptr_t rds[4]; int n = 0;
+    const int d0 = OFF_ME_RDS, d1 = OFF_RD_COV, d2 = OFF_RD_BOUNDS, d3 = OFF_RD_CP, d4 = OFF_RD_CPCOUNT;
+    { uintptr_t arr = 0; int32_t cnt = 0; Rd(comp + OFF_ME_RDS, arr); Rd(comp + OFF_ME_RDS + 8, cnt); if (!arr || cnt <= 0) {
+        // an empty array at the known offset is normal for a component still streaming in; only search once the
+        // known offset has looked empty on a few components
+        static int empties = 0; if (++empties < 50) return false; } }
+    if (!RdsAt(comp, OFF_ME_RDS, rds, n)) {
+        int found = -1;
+        for (int off = 0x100; off <= 0x800 && found < 0; off += 8) if (RdsAt(comp, off, rds, n)) found = off;
+        if (found < 0) { Log("foliage layout: plant data list not found in the MassiveEnvironment component - plant classes off"); g_rdLayout = -1; return true; }
+        OFF_ME_RDS = found;
+    }
+    float b[6];
+    auto allBounds = [&](int off) { for (int i = 0; i < n; ++i) if (!BoundsAt(rds[i], off, b)) return false; return true; };
+    auto allCov = [&](int off) { int a = 0; for (int i = 0; i < n; ++i) { int c = CovAt(rds[i], off); if (c < 0) return -1; a += c; } return a; };
+    if (!allBounds(OFF_RD_BOUNDS)) { int f = -1; for (int off = 0x08; off <= 0x400 && f < 0; off += 4) if (allBounds(off)) f = off; if (f < 0) { Log("foliage layout: plant bounds not found - plant classes off"); g_rdLayout = -1; return true; } OFF_RD_BOUNDS = f; }
+    if (allCov(OFF_RD_COV) < 0) {   // search: the texture list whose names look most like coverage (alpha) textures
+        for (int i = 0; i < n; ++i) {   // what the known offset holds, for the log
+            uintptr_t arr = 0, tex = 0; int32_t cnt = 0, mx = 0; char nm[160] = "", cn[96] = "";
+            Rd(rds[i] + OFF_RD_COV, arr); Rd(rds[i] + OFF_RD_COV + 8, cnt); Rd(rds[i] + OFF_RD_COV + 12, mx);
+            if (arr && cnt > 0 && Rd(arr, tex) && tex) { ObjName(tex, nm, sizeof(nm)); ClassName(tex, cn, sizeof(cn)); }
+            Log("foliage layout: group %d at +0x%X: array %p, %d of %d, first %p '%s' (%s), result %d", i, OFF_RD_COV, (void*)arr, cnt, mx, (void*)tex, nm, cn, CovAt(rds[i], OFF_RD_COV));
+        }
+        int f = -1, best = 0;
+        for (int off = 0x08; off <= 0x400; off += 8) { int c = allCov(off); if (c > best) { best = c; f = off; } }
+        if (f < 0) { Log("foliage layout: coverage textures not found - plant classes off"); g_rdLayout = -1; return true; }
+        OFF_RD_COV = f;
+    }
+    auto allCp = [&](int co, int no) { float bb[6]; for (int i = 0; i < n; ++i) if (!BoundsAt(rds[i], OFF_RD_BOUNDS, bb) || !CpAt(rds[i], co, no, bb)) return false; return true; };
+    if (!allCp(OFF_RD_CP, OFF_RD_CPCOUNT)) {
+        int fc = -1, fn = -1;
+        for (int co = 0x400; co <= 0xA00 && fc < 0; co += 8)
+            for (int no = 0x40; no <= 0x200 && fc < 0; no += 4) if (allCp(co, no)) { fc = co; fn = no; }
+        if (fc < 0) { g_cpLayoutOk = false; Log("foliage layout: CPU plant copy not found - touch sounds and effects off"); }
+        else { OFF_RD_HASH += fn - OFF_RD_CPCOUNT; OFF_RD_CP = fc; OFF_RD_CPCOUNT = fn; }
+    }
+    bool same = d0 == OFF_ME_RDS && d1 == OFF_RD_COV && d2 == OFF_RD_BOUNDS && d3 == OFF_RD_CP && d4 == OFF_RD_CPCOUNT;
+    Log("foliage layout (%d plant groups checked): list +0x%X, textures +0x%X, bounds +0x%X, plants +0x%X / count +0x%X%s", n,
+        OFF_ME_RDS, OFF_RD_COV, OFF_RD_BOUNDS, OFF_RD_CP, OFF_RD_CPCOUNT, same ? " (as in 1.0.0.5)" : " (differs from 1.0.0.5)");
+    g_rdLayout = 1;
+    return true;
+}
+
 static void ClassifyRd(RdInfo& r) {
     uintptr_t covArr = 0; int32_t nCov = 0;
-    Rd(r.rd + 0x38, covArr); Rd(r.rd + 0x40, nCov);
+    Rd(r.rd + OFF_RD_COV, covArr); Rd(r.rd + OFF_RD_COV + 8, nCov);
     if (nCov < 0 || nCov > MAX_MATS || !covArr) nCov = 0;
     r.nMat = nCov; r.plant = false; memset(r.cls, 0, sizeof(r.cls)); memset(r.still, 0, sizeof(r.still));
     char nm[160];
@@ -342,7 +441,7 @@ static void ClassifyRd(RdInfo& r) {
 }
 
 static bool RdBounds(uintptr_t rd, float c[3], float mn[3], float mx[3]) {
-    float b[6]; if (!RdBytes(rd + 0x60, b, sizeof(b))) return false;
+    float b[6]; if (!RdBytes(rd + OFF_RD_BOUNDS, b, sizeof(b))) return false;
     for (int i = 0; i < 6; ++i) if (!std::isfinite(b[i]) || fabsf(b[i]) > 1e8f) return false;
     for (int i = 0; i < 3; ++i) { mn[i] = b[i]; mx[i] = b[i + 3]; c[i] = (b[i] + b[i + 3]) * 0.5f; }
     return true;
@@ -380,7 +479,7 @@ static void WriteClassDump() {
     char nm[160];
     for (int i = 0; i < g_nRds; ++i) {
         uintptr_t covArr = 0; int32_t nCov = 0;
-        Rd(g_rds[i].rd + 0x38, covArr); Rd(g_rds[i].rd + 0x40, nCov);
+        Rd(g_rds[i].rd + OFF_RD_COV, covArr); Rd(g_rds[i].rd + OFF_RD_COV + 8, nCov);
         for (int m = 0; m < nCov && m < MAX_MATS; ++m) {
             uintptr_t tex = 0; nm[0] = 0;
             if (!Rd(covArr + 8 * m, tex) || !tex || !ObjName(tex, nm, sizeof(nm))) continue;
@@ -433,8 +532,10 @@ static void RefreshFoliage(bool verbose) {
         if (!Rd(chunk + 24 * (i % 65536), obj) || !obj || !Rd(obj + OFF_UObject_Class, cls) || cls != g_meCompClass) continue;
         if (!Rd(obj + OFF_UObject_Flags, flags) || (flags & (RF_ClassDefaultObject | RF_ArchetypeObject))) continue;
         ++comps;
+        if (g_rdLayout == 0 && !DetectRdLayout(obj)) continue;
+        if (g_rdLayout < 0) return;
         uintptr_t rdArr; int32_t nrd;
-        if (!Rd(obj + 0x288, rdArr) || !Rd(obj + 0x290, nrd) || nrd <= 0 || nrd > 4096) continue;
+        if (!Rd(obj + OFF_ME_RDS, rdArr) || !Rd(obj + OFF_ME_RDS + 8, nrd) || nrd <= 0 || nrd > 4096) continue;
         for (int k = 0; k < nrd; ++k) {
             uintptr_t rd; if (!Rd(rdArr + 8 * k, rd) || !rd) continue;
             float c[3], mn[3], mx[3]; if (!RdBounds(rd, c, mn, mx)) continue;
@@ -478,7 +579,9 @@ static void RefreshFoliage(bool verbose) {
         Log("foliage: %d components, %d blocks (%d with plants, %d new), %d in table using %d/%d dwords; groups entries tagged %u/%u",
             comps, g_nRds, plants, newRds, slots, used, TABLE_DWORDS, g_groupsTagged.load(), g_groupsEntries.load());
     }
-    if (reloaded || (newRds && now - g_lastClassDump > 5000)) { WriteClassDump(); g_lastClassDump = now; }
+    static bool dumpPending = false;   // new plant groups within 5 s of the last dump: write it once that time is up
+    if (newRds) dumpPending = true;
+    if (reloaded || (dumpPending && now - g_lastClassDump > 5000)) { WriteClassDump(); g_lastClassDump = now; dumpPending = false; }
 }
 
 // ---- render-thread side
@@ -504,10 +607,10 @@ static void WriteFoliageView(uint8_t* v) {
 
 static void OnGroupsUB(int kind, const uint8_t* cc) {
     uint8_t* c = const_cast<uint8_t*>(cc);
-    float* pos = (float*)(c + (kind == 0 ? 0 : 4096));       // float3 + padding, 16-byte stride
+    float* pos = (float*)(c + g_build->groupsPosOff[kind]);   // RenderDataPositions: float3 + padding, 16-byte stride
     const FoliageSnap* s = g_fsnapReady.load() ? &g_fsnap[g_fsnapFront.load()] : nullptr;
     uint32_t tagged = 0;
-    for (int i = 0; i < 128; ++i) {
+    for (int i = 0, n = g_build->groupsCount[kind]; i < n; ++i) {
         float* p = pos + 4 * i; uint32_t w = 0;
         if (s && std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2])) {
             for (int k = 0; k < s->n; ++k) {

@@ -1,6 +1,20 @@
-Final Foliage Reenabled 1.2.1  -  living foliage for FINAL FANTASY VII REBIRTH (PC)
+Final Foliage Reenabled 1.3.0-beta  -  living foliage for FINAL FANTASY VII REBIRTH (PC)
 ================================================================================
 
+
+WHAT'S NEW IN 1.3.0-beta
+  - Game version 1.0.0.4 support (beta). The same winmm.dll now runs on game version 1.0.0.5
+    and 1.0.0.4 and picks the right setup at start-up (FinalFoliage.log says "game build
+    1.0.0.4" or "game build 1.0.0.5"). Version 1.0.0.4 needs its own plant shaders: they are
+    in the folder "Game version 1.0.0.4 (beta)" in this download, see INSTALL.
+    Not yet played on 1.0.0.4: if you play that version, please post your FinalFoliage.log
+    on the mod page, whether it works or not.
+  - On 1.0.0.5 nothing changes: same look, same settings. The mod now double-checks some of
+    the game's internal data when it starts and notes the result in FinalFoliage.log.
+  - FinalFoliage_classes.txt is now also rewritten when plants load within a few seconds of
+    the previous update (before, it could keep listing only the first area's textures).
+  Updating from 1.2 / 1.2.1 on 1.0.0.5: replace winmm.dll (the pak is unchanged). Your
+  FinalFoliage.ini is kept.
 
 WHAT'S NEW IN 1.2.1
   - The flat flower beds on the ground in Kalm (fallen purple flowers) no longer slide or float
@@ -66,7 +80,11 @@ INSTALL
   1. Close the game.
   2. Copy the "End" folder from this download into your game folder
      (the folder that already has an "End" folder). Say yes if Windows asks to merge folders.
-  3. Play.
+  3. Only if your game is version 1.0.0.4: also copy the "End" folder from inside
+     "Game version 1.0.0.4 (beta)" into your game folder and say yes to replace the file.
+     (Not sure? Start the game once after step 2: FinalFoliage.log in End\Binaries\Win64
+     says "game build 1.0.0.4" or "game build 1.0.0.5".)
+  4. Play.
 
   That puts two files in place:
       End\Binaries\Win64\winmm.dll          (the mod)
@@ -109,8 +127,9 @@ CHANGE SETTINGS (optional)
 
 
 REQUIREMENTS
-  - Steam PC version of the game (update of 28 October 2025). The Epic Games Store and
-    Microsoft Store versions aren't supported; the mod switches itself off there.
+  - Steam PC version of the game: version 1.0.0.5 (update of 28 October 2025), or 1.0.0.4
+    (beta, with the 1.0.0.4 shaders from this download). The Epic Games Store and Microsoft
+    Store versions aren't supported; the mod switches itself off there.
   - Windows 10 or 11, or Linux / Steam Deck through Proton (see below).
 
 

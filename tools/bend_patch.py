@@ -234,8 +234,8 @@ def patch_ir(text, params=None):
         H = IDX = None                      # no-sway permutation: no plant record, gated by the DLL's per-material class
     else:
         raise PatchError('no primitive-record handle/index available at insertion point')
-    # groups cbuffer (MassiveEnvironmentRenderingGroups 4096 B / CullingGroups 8192 B): RenderDataPositions[i].w = class-table slot
-    GH = [m.group(1) for m in re.finditer(r'(%[\w.]+) = call %dx\.types\.Handle @dx\.op\.annotateHandle\(i32 216, %dx\.types\.Handle %[\w.]+, %dx\.types\.ResourceProperties \{ i32 13, i32 (?:4096|8192) \}\)', text)]
+    # groups cbuffer (MassiveEnvironmentRenderingGroups 4096 B / CullingGroups 8192 B; game 1.0.0.4: 8192 / 24572 B): RenderDataPositions[i].w = class-table slot
+    GH = [m.group(1) for m in re.finditer(r'(%[\w.]+) = call %dx\.types\.Handle @dx\.op\.annotateHandle\(i32 216, %dx\.types\.Handle %[\w.]+, %dx\.types\.ResourceProperties \{ i32 13, i32 (?:4096|8192|24572) \}\)', text)]
     PLOAD = YV = None
     for m in re.finditer(r'(%[\w.]+) = call %dx\.types\.CBufRet\.f32 @dx\.op\.cbufferLoadLegacy\.f32\(i32 59, %dx\.types\.Handle (%[\w.]+), i32 (%?[\w.]+)\)', text):
         if m.group(2) in GH and ir.available(m.group(1), ins, blk):

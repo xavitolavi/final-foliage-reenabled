@@ -9,9 +9,8 @@
 #include <unordered_map>
 #pragma comment(lib, "user32.lib")
 
-static constexpr uintptr_t RVA_ProcessEvent = 0x19981F0;   // UObject::ProcessEvent (vtable slot 69)
 static const uint8_t PE_PROLOGUE[17] = { 0x40, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0xB8, 0xF0, 0x00, 0x00, 0x00 };
-static constexpr int OFF_RD_CP = 0x6D0, OFF_RD_CPCOUNT = 0x88, OFF_RD_HASH = 0x80;
+// render-data offsets (OFF_RD_*) live in foliage.inc: checked on the first loaded component
 static constexpr int OFF_View_ViewRight = 1120;
 static constexpr int EFI_RootSet = 1 << 30;                 // EInternalObjectFlags::RootSet (FUObjectItem +8)
 
@@ -305,7 +304,7 @@ struct RdSnap { uintptr_t rd; float c[3]; int nMat; uint8_t cls[MAX_MATS]; uint8
 
 static void BuildSet(PlantSet& s, const RdSnap& r) {
     s.plants.clear(); s.cells.clear();
-    float b[6]; if (!RdBytes(r.rd + 0x60, b, sizeof(b))) return;
+    float b[6]; if (!g_cpLayoutOk || !RdBytes(r.rd + OFF_RD_BOUNDS, b, sizeof(b))) return;
     float ext[3] = { (b[3] - b[0]) * 0.5f, (b[4] - b[1]) * 0.5f, (b[5] - b[2]) * 0.5f };
     for (int a = 0; a < 3; ++a) { s.mn[a] = b[a]; s.mx[a] = b[a + 3]; }
     uintptr_t cp = 0; int32_t n = 0; Rd(r.rd + OFF_RD_CP, cp); Rd(r.rd + OFF_RD_CPCOUNT, n); Rd(r.rd + OFF_RD_HASH, s.hash);
@@ -343,7 +342,7 @@ static void LogTouchedTexture(uintptr_t rd, const Plant& p) {
     static std::vector<std::string> seen;
     if (seen.size() >= 400) return;
     uintptr_t covArr = 0, tex = 0; char nm[160] = {};
-    if (!Rd(rd + 0x38, covArr) || !covArr || !Rd(covArr + 8ull * p.mat, tex) || !tex || !ObjName(tex, nm, sizeof(nm))) return;
+    if (!Rd(rd + OFF_RD_COV, covArr) || !covArr || !Rd(covArr + 8ull * p.mat, tex) || !tex || !ObjName(tex, nm, sizeof(nm))) return;
     for (auto& s : seen) if (s == nm) return;
     seen.emplace_back(nm);
     bool still = g_still[0] && ListHas(g_still, nm);
