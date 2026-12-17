@@ -396,6 +396,9 @@ static bool RdsAt(uintptr_t comp, int off, int boundsOff, uintptr_t* rds, int& n
 }
 // CPU plant copy: the pointer whose first entries look like plants in every given group, and its count field (of the
 // int fields that fit every group, the one covering the most plants; a smaller field, e.g. a flag that is 1, fits too)
+// motion-vector timing, for the log: views written, views with no previous-frame time (paused / jump), views whose
+// previous time the old order-based guess got wrong, game time going backwards between views, longest frame time
+static std::atomic<uint32_t> g_mvViews{0}, g_mvStill{0}, g_mvGuessOff{0}, g_mvBack{0}, g_mvMaxDt{0}, g_mvMaxOff{0};
 static bool g_cpPending = false;     // not found in the first component's groups yet: RefreshFoliage keeps trying plant groups
 static bool DetectCp(const uintptr_t* rds, int n, long long* plantsOut) {
     float b[6];
@@ -666,6 +669,13 @@ static void RefreshFoliage(bool verbose) {
         int plants = 0; for (int i = 0; i < g_nRds; ++i) plants += g_rds[i].plant;
         Log("foliage: %d components, %d blocks (%d with plants, %d new), %d in table using %d/%d dwords; groups entries tagged %u/%u",
             comps, g_nRds, plants, newRds, slots, used, TABLE_DWORDS, g_groupsTagged.load(), g_groupsEntries.load());
+        {   // motion vectors since the last summary
+            static ULONGLONG last = 0; static uint32_t v0 = 0;
+            uint32_t vw = g_mvViews.load(), md = g_mvMaxDt.exchange(0), mo = g_mvMaxOff.exchange(0); float mdt, mof; memcpy(&mdt, &md, 4); memcpy(&mof, &mo, 4);
+            Log("motion vectors: %u views (%.0f/s), %u without a previous frame, %u where the old guess was off (by up to %.1f ms), %u time steps back, longest frame %.1f ms",
+                vw - v0, last ? (vw - v0) * 1000.0 / (double)(now - last) : 0.0, g_mvStill.exchange(0), g_mvGuessOff.exchange(0), mof * 1000.f, g_mvBack.exchange(0), mdt * 1000.f);
+            v0 = vw; last = now;
+        }
         if (!g_groupsTagged.load() && slots) {   // nothing matched: show what the groups buffers hold next to the nearest plant block
             for (int k = 0; k < 2; ++k) for (int j = 0; j < g_gsampN[k]; ++j) {
                 const float* p = g_gsamp[k][j]; float bd = 1e30f; int bi = -1;
@@ -685,12 +695,26 @@ static void WriteFoliageView(uint8_t* v) {
     {   // wind for no-sway plants: View regs 8, 9 (unused TranslatedWorldToOrthographicClip)
         float rad = g_windDirDeg * 3.14159265f / 180.f;
         // reg 9.zw = (previous frame's game time, 1): the shaders bend the previous-frame position with it, so the
-        // wind's motion reaches the motion vectors. Every view of a frame shares one game time; a new value starts a
-        // new frame. Pauses, loads and jumps (> 0.25 s or backwards) give zero wind motion instead of a streak.
-        static float curT = 0.f, prevT = 0.f; static bool have = false;
-        float t; memcpy(&t, v + 2760, 4);                       // View_GameTime
-        if (!have) { curT = prevT = t; have = true; }
-        else if (t != curT) { prevT = (t > curT && t - curT < 0.25f) ? curT : t; curT = t; }
+        // wind's motion reaches the motion vectors. The engine gives each view its own previous-frame time
+        // (View_PrevFrameGameTime), the one its own previous-frame positions use. Pauses, loads and jumps (> 0.25 s
+        // or backwards) give zero wind motion instead of a streak.
+        float t, pf; memcpy(&t, v + 2760, 4); memcpy(&pf, v + 2720, 4);   // View_GameTime, View_PrevFrameGameTime
+        bool ok = std::isfinite(t) && std::isfinite(pf) && t > pf && t - pf < 0.25f;
+        float prevT = ok ? pf : t;
+        {   // for the log: how the views' times behave (an earlier build guessed the previous time from the view order)
+            static float curT = 0.f, guessT = 0.f; static bool have = false;
+            if (!have) { curT = guessT = t; have = true; }
+            else if (t != curT) { if (t < curT) g_mvBack.fetch_add(1, std::memory_order_relaxed); guessT = (t > curT && t - curT < 0.25f) ? curT : t; curT = t; }
+            g_mvViews.fetch_add(1, std::memory_order_relaxed);
+            if (!ok) g_mvStill.fetch_add(1, std::memory_order_relaxed);
+            // a real miss: off by more than a quarter of the frame and 0.5 ms (game time is a big float: smaller is rounding)
+            float off = fabsf(guessT - prevT);
+            if (ok && off > 0.0005f && off > 0.25f * (t - pf)) {
+                g_mvGuessOff.fetch_add(1, std::memory_order_relaxed);
+                uint32_t u; memcpy(&u, &off, 4); uint32_t m = g_mvMaxOff.load(std::memory_order_relaxed); while (u > m && !g_mvMaxOff.compare_exchange_weak(m, u)) {}
+            }
+            if (ok) { float d = t - pf; uint32_t u; memcpy(&u, &d, 4); uint32_t m = g_mvMaxDt.load(std::memory_order_relaxed); while (u > m && !g_mvMaxDt.compare_exchange_weak(m, u)) {} }
+        }
         float w[8] = { cosf(rad), sinf(rad), g_windStrength, g_windSpeed, g_windFadeStart, 1.f / (g_windFadeEnd - g_windFadeStart), prevT, 1.f };
         memcpy(v + 8 * 16, w, sizeof(w));
     }

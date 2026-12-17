@@ -1,9 +1,17 @@
-Final Foliage Reenabled 1.2.1  -  living foliage for FINAL FANTASY VII REBIRTH (PC)
+Final Foliage Reenabled 1.2.2 (game 1.0.0.4) / 1.2.1 (game 1.0.0.5)  -  living foliage for FINAL FANTASY VII REBIRTH (PC)
 ================================================================================
 
 
+WHAT'S NEW IN 1.2.2 (game version 1.0.0.4 download only)
+  - Swaying flowers and grass no longer blur on some PCs. The mod told the upscaler (DLSS,
+    FSR, XeSS, TAA) how far plants moved since the last frame using its own estimate of the
+    previous frame's time, which could be off by a whole frame, mostly at lower frame rates
+    or during stutters. It now uses the game's own value.
+  Updating from 1.2.1 for 1.0.0.4: replace winmm.dll (the pak is unchanged). Your
+  FinalFoliage.ini is kept.
+
 GAME VERSION 1.0.0.4
-  - Final Foliage 1.2.1 now also runs on game version 1.0.0.4, with everything it does on
+  - Final Foliage now also runs on game version 1.0.0.4, with everything it does on
     1.0.0.5: bending, sword and spell reactions, wind, sharp plants under DLSS / FSR / XeSS /
     TAA, rustle sounds and leaf bursts. Get the download whose name ends in game1.0.0.4.
   - It replaces the 1.3-beta test download for 1.0.0.4, which started but never bent a plant.
