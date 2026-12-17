@@ -1,7 +1,7 @@
 #include <winver.h>
 
-#define FF_VERSION      1,2,2,4
-#define FF_VERSION_STR  "1.2.2.4"
+#define FF_VERSION      1,2,2,5
+#define FF_VERSION_STR  "1.2.2.5"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION    FF_VERSION

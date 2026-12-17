@@ -624,7 +624,7 @@ static void SetCamPos(const float* cam) { AcquireSRWLockExclusive(&g_camLock); m
 
 static DWORD WINAPI MainThread(LPVOID) {
     g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    Log("Final Foliage Reenabled v1.2.2 (game1.0.0.4 download) running, base=%p", (void*)g_base);
+    Log("Final Foliage Reenabled v1.2.2 (game1.0.0.5 download) running, base=%p", (void*)g_base);
     if (!RhiRefOk()) { Log("renderer pointer not where this game build keeps it (Epic or another build?) - plant bending off, the game runs unmodified"); return 0; }
     for (int tries = 0; !g_guObjRva; ++tries) {   // builds without a known address: find the object table
         if (tries == 600) { Log("object table (GUObjectArray) not found - plant bending off"); return 0; }
@@ -698,7 +698,7 @@ BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID) {
         if (slash) wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - path), L"FinalFoliage.log");
         g_log = _wfopen(path, L"w");
         GetModuleFileNameW(mod, path, MAX_PATH);
-        Log("Final Foliage Reenabled v1.2.2 (game1.0.0.4 download) loaded as %ls", slash ? wcsrchr(path, L'\\') + 1 : path);
+        Log("Final Foliage Reenabled v1.2.2 (game1.0.0.5 download) loaded as %ls", slash ? wcsrchr(path, L'\\') + 1 : path);
         g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
         if (!IsSupportedBuild(g_base)) {
             Log("this game version is not supported (game update?) - Final Foliage Reenabled is off, the game runs unmodified");

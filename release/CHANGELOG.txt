@@ -1,13 +1,15 @@
 Final Foliage Reenabled - changelog
 ===================================
 
-1.2.2 for game version 1.0.0.4 (download ending in game1.0.0.4)
+1.2.2 (both game versions)
 - Motion vectors: the previous-frame wind bend now uses each view's own previous-frame game time
   (View_PrevFrameGameTime) instead of the last game time the DLL had seen. That guess could be a whole frame off,
   mostly at lower frame rates or around hitches, and swaying plants then smeared under DLSS / FSR / XeSS / TAA on
   some PCs (reported by TheDollmaster, with a video).
 - With debug_log=1, FinalFoliage.log reports motion-vector timing ("motion vectors: ... views ...").
-- Only winmm.dll changed (file version 1.2.2.4); the log says v1.2.2. The 1.0.0.5 download stays 1.2.1.
+- Only winmm.dll changed (file version 1.2.2.4 in the 1.0.0.4 download, 1.2.2.5 in the 1.0.0.5 one); the log says
+  v1.2.2. The 1.0.0.5 DLL also picks up the 1.0.0.4 work: the CPU plant copy is found in the first plant group that
+  streams in, and the plant-data offsets are checked against the expected ones (1.0.0.5: plants +0x6D0).
 
 1.2.1 for game version 1.0.0.4 (download ending in game1.0.0.4)
 - Final Foliage 1.2.1 on game version 1.0.0.4, tested on a full 1.0.0.4 install: bending, sword and spell reactions,

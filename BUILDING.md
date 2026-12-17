@@ -88,7 +88,7 @@ cd build
 
 ## 3. The release zip
 ```
-python tools\make_release.py v1.2.1 game1.0.0.4
+python tools\make_release.py v1.2.2 game1.0.0.5
 ```
 This writes one folder and `.zip` per game version named on the command line (all of them when none is): `release\FinalFoliageReenabled_v1.2.1_game1.0.0.4`, `..._game1.0.0.5`. The 1.0.0.5 download of 1.2.1 is the earlier `FinalFoliageReenabled_v1.2.1.zip` (no suffix, its own 1.2.1.0 DLL); the script never touches it. Each mirrors the game folder (`End\Binaries\Win64\winmm.dll`, `End\Content\Paks\zz_FinalFoliage_P.pak`) with that game's pak in place; the DLL from `dll\` goes into each zip built. Never ship one pak for another game version: its archive lacks that game's global shader maps and the game stops at start-up with "Missing global shader ...". There is no installer, and `ff7rebirth_.exe` is never touched. `FinalFoliage.ini` isn't shipped: the DLL writes the default one (`DEFAULT_INI` in `dll/foliage.inc`) on first run, so updates never overwrite a player's settings.
 
