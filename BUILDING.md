@@ -76,7 +76,7 @@ The pak holds the game's global shader archive, with the foliage mesh shaders pa
    ```
 
 ### The 1.0.0.4 pak
-Set `FF_GAME=1004` and repeat steps 2-5 with the 1.0.0.4 archive extracted to `extract\shaders1004` (from `game_104\files\End\Content\Paks\pakchunk0-WindowsNoEditor.pak`). It should report 80 `MainInBasePass` and 180 `MainInPrePass` shaders OK. Pack `build\pak1004` as `build\zz_FinalFoliage_P_1004.pak`:
+Set `FF_GAME=1004` and repeat steps 2-5 with the 1.0.0.4 archive extracted to `extract\shaders1004` (from `game_104\files\End\Content\Paks\pakchunk0-WindowsNoEditor.pak`). It should report 80 `MainInBasePass` and 180 `MainInPrePass` shaders OK. `build_bend.py` sets `prev_output` to `TEXCOORD4` for this build: 1.0.0.4 names the previous-frame clip position (motion vectors) `TEXCOORD4` (current: `TEXCOORD3`) where 1.0.0.5 says `PREVIOUS_CLIP_SPACE_POSITION`, and it should report the previous position bent in 40 base-pass shaders. The renderer hook slot differs too: `vtCreateUB` 34 on 1.0.0.4, 35 on 1.0.0.5. Pack `build\pak1004` as `build\zz_FinalFoliage_P_1004.pak`:
 ```
 set FF_GAME=1004
 python tools\extract_shaders.py
@@ -88,9 +88,9 @@ cd build
 
 ## 3. The release zip
 ```
-python tools\make_release.py v1.0
+python tools\make_release.py v1.2.1 game1.0.0.4
 ```
-This writes `release\FinalFoliageReenabled_v1.0\` and the `.zip`. The zip mirrors the game folder (`End\Binaries\Win64\winmm.dll`, `End\Content\Paks\zz_FinalFoliage_P.pak`); the 1.0.0.4 pak sits in `Game version 1.0.0.4 (beta)\End\Content\Paks\` with the same name, so 1.0.0.4 players copy it over the 1.0.0.5 one. There is no installer, and `ff7rebirth_.exe` is never touched. `FinalFoliage.ini` isn't shipped: the DLL writes the default one (`DEFAULT_INI` in `dll/foliage.inc`) on first run, so updates never overwrite a player's settings.
+This writes one folder and `.zip` per game version named on the command line (all of them when none is): `release\FinalFoliageReenabled_v1.2.1_game1.0.0.4`, `..._game1.0.0.5`. The 1.0.0.5 download of 1.2.1 is the earlier `FinalFoliageReenabled_v1.2.1.zip` (no suffix, its own 1.2.1.0 DLL); the script never touches it. Each mirrors the game folder (`End\Binaries\Win64\winmm.dll`, `End\Content\Paks\zz_FinalFoliage_P.pak`) with that game's pak in place; the DLL from `dll\` goes into each zip built. Never ship one pak for another game version: its archive lacks that game's global shader maps and the game stops at start-up with "Missing global shader ...". There is no installer, and `ff7rebirth_.exe` is never touched. `FinalFoliage.ini` isn't shipped: the DLL writes the default one (`DEFAULT_INI` in `dll/foliage.inc`) on first run, so updates never overwrite a player's settings.
 
 ## What each part does
 | Part | Files | Purpose |

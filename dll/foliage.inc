@@ -311,6 +311,7 @@ struct RdInfo {
     uintptr_t rd; float c[3]; int nMat; uint8_t cls[MAX_MATS]; uint8_t dry[MAX_MATS]; uint8_t still[MAX_MATS]; bool plant;
     int slot, len;            // table dword range, slot = -1 when none
     ULONGLONG seen; int gen;
+    bool cpTried;             // checked for the CPU plant copy (layout search)
 };
 static RdInfo g_rds[MAX_RD]; static int g_nRds = 0;
 static ULONGLONG g_dwFreedAt[TABLE_DWORDS];      // 0 = never used; quarantine after free
@@ -323,6 +324,7 @@ static std::atomic<int> g_fsnapReady{0};
 static float g_camPos[3]; static SRWLOCK g_camLock = SRWLOCK_INIT;
 static uintptr_t g_meCompClass = 0;
 static std::atomic<uint32_t> g_groupsTagged{0}, g_groupsEntries{0};
+static float g_gsamp[2][3][3]; static int g_gsampN[2];   // a few groups-buffer positions, for the log when nothing gets tagged
 
 // ---- MassiveEnvironment object layout (Square Enix classes, not reflected)
 // Offsets measured on game 1.0.0.5. The first loaded component checks them (any build); a value that doesn't look right
@@ -359,43 +361,91 @@ static int CovAt(uintptr_t rd, int off) {
     }
     return alpha;
 }
-static bool CpAt(uintptr_t rd, int cpOff, int cntOff, const float b[6]) {
-    uintptr_t cp = 0; int32_t n = 0;
-    if (!Rd(rd + cpOff, cp) || !Rd(rd + cntOff, n) || !cp || (cp & 3) || n <= 0 || n > 4000000) return false;
+// CPU plant copy: pointer at cpOff to 32-byte entries (material, position relative to the block centre, rotation).
+// The first 16 entries must look like plants.
+static bool CpAt(uintptr_t rd, int cpOff, const float b[6]) {
+    uintptr_t cp = 0;
+    if (!Rd(rd + cpOff, cp) || !cp || (cp & 3)) return false;
     float ext[3] = { (b[3] - b[0]) * 0.5f, (b[4] - b[1]) * 0.5f, (b[5] - b[2]) * 0.5f };
-    int k = n < 16 ? n : 16, ok = 0; uint8_t e[32];
-    for (int i = 0; i < k; ++i) if (RdBytes(cp + 32ull * i, e, 32) && PlausibleCP(e, ext)) ++ok;
-    return ok * 4 >= k * 3;
+    int ok = 0; uint8_t e[32];
+    for (int i = 0; i < 16; ++i) if (RdBytes(cp + 32ull * i, e, 32) && PlausibleCP(e, ext)) ++ok;
+    return ok >= 12;
 }
-static bool RdsAt(uintptr_t comp, int off, uintptr_t* rds, int& nOut) {
+// the plant count at cntOff for that copy: every entry up to the count must look like a plant (97%); returns the
+// count, 0 if the field can't be it
+static int CpCountAt(uintptr_t rd, int cpOff, int cntOff, const float b[6]) {
+    uintptr_t cp = 0; int32_t n = 0;
+    if (!Rd(rd + cpOff, cp) || !Rd(rd + cntOff, n) || !cp || n <= 0 || n > 200000) return 0;
+    float ext[3] = { (b[3] - b[0]) * 0.5f, (b[4] - b[1]) * 0.5f, (b[5] - b[2]) * 0.5f };
+    std::vector<uint8_t> buf((size_t)n * 32);
+    if (!RdBytes(cp, buf.data(), buf.size())) return 0;
+    int ok = 0; for (int i = 0; i < n; ++i) ok += PlausibleCP(buf.data() + 32ull * i, ext);
+    return ok * 100 >= n * 97 ? n : 0;
+}
+// plant data list of a component: TArray of render-data pointers whose bounds (at boundsOff) all look right
+static bool RdsAt(uintptr_t comp, int off, int boundsOff, uintptr_t* rds, int& nOut) {
     uintptr_t arr = 0; int32_t n = 0, mx = 0;
-    if (!Rd(comp + off, arr) || !Rd(comp + off + 8, n) || !Rd(comp + off + 12, mx) || !arr || n <= 0 || n > mx || mx > 4096) return false;
+    if (!Rd(comp + off, arr) || !Rd(comp + off + 8, n) || !Rd(comp + off + 12, mx) || !arr || (arr & 7) || n <= 0 || n > mx || mx > 4096) return false;
     nOut = 0; float b[6];
     for (int k = 0; k < n && nOut < 4; ++k) {
         uintptr_t rd = 0; if (!Rd(arr + 8 * k, rd) || !rd || (rd & 7)) return false;
-        if (!BoundsAt(rd, OFF_RD_BOUNDS, b) && CovAt(rd, OFF_RD_COV) < 0) return false;
+        if (!BoundsAt(rd, boundsOff, b)) return false;
         rds[nOut++] = rd;
     }
     return nOut > 0;
 }
+// CPU plant copy: the pointer whose first entries look like plants in every given group, and its count field (of the
+// int fields that fit every group, the one covering the most plants; a smaller field, e.g. a flag that is 1, fits too)
+static bool g_cpPending = false;     // not found in the first component's groups yet: RefreshFoliage keeps trying plant groups
+static bool DetectCp(const uintptr_t* rds, int n, long long* plantsOut) {
+    float b[6];
+    auto allCp = [&](int co) { for (int i = 0; i < n; ++i) if (!BoundsAt(rds[i], OFF_RD_BOUNDS, b) || !CpAt(rds[i], co, b)) return false; return true; };
+    int co = allCp(OFF_RD_CP) ? OFF_RD_CP : -1;
+    for (int o = 0x400; o <= 0xA00 && co < 0; o += 8) if (allCp(o)) co = o;
+    int cn = -1; long long bestTotal = 0;
+    if (co >= 0) for (int no = 0x40; no <= 0x200; no += 4) {
+        long long total = 0;
+        for (int i = 0; i < n; ++i) { if (!BoundsAt(rds[i], OFF_RD_BOUNDS, b)) { total = 0; break; } int c = CpCountAt(rds[i], co, no, b); if (!c) { total = 0; break; } total += c; }
+        if (total > bestTotal || (total == bestTotal && total && no == OFF_RD_CPCOUNT)) { bestTotal = total; cn = no; }
+    }
+    if (co < 0 || cn < 0) return false;
+    OFF_RD_CP = co; OFF_RD_CPCOUNT = cn;
+    // the change hash sits just before the count in 1.0.0.5; where that would be inside the bounds, watch the count only
+    OFF_RD_HASH = cn - 8;
+    if (OFF_RD_HASH + 4 > OFF_RD_BOUNDS && OFF_RD_HASH < OFF_RD_BOUNDS + 24) OFF_RD_HASH = OFF_RD_CPCOUNT;
+    if (plantsOut) *plantsOut = bestTotal;
+    return true;
+}
+
 // returns false while this component can't tell (no render datas yet)
 static bool DetectRdLayout(uintptr_t comp) {
+    static bool seeded = false;
+    if (!seeded) {   // the offsets this game build is expected to use
+        seeded = true;
+        if (g_build->meRds) OFF_ME_RDS = g_build->meRds;
+        if (g_build->rdCp) OFF_RD_CP = g_build->rdCp;
+    }
     uintptr_t rds[4]; int n = 0;
     const int d0 = OFF_ME_RDS, d1 = OFF_RD_COV, d2 = OFF_RD_BOUNDS, d3 = OFF_RD_CP, d4 = OFF_RD_CPCOUNT;
     { uintptr_t arr = 0; int32_t cnt = 0; Rd(comp + OFF_ME_RDS, arr); Rd(comp + OFF_ME_RDS + 8, cnt); if (!arr || cnt <= 0) {
         // an empty array at the known offset is normal for a component still streaming in; only search once the
         // known offset has looked empty on a few components
         static int empties = 0; if (++empties < 50) return false; } }
-    if (!RdsAt(comp, OFF_ME_RDS, rds, n)) {
-        int found = -1;
-        for (int off = 0x100; off <= 0x800 && found < 0; off += 8) if (RdsAt(comp, off, rds, n)) found = off;
-        if (found < 0) { Log("foliage layout: plant data list not found in the MassiveEnvironment component - plant classes off"); g_rdLayout = -1; return true; }
-        OFF_ME_RDS = found;
+    if (!RdsAt(comp, OFF_ME_RDS, OFF_RD_BOUNDS, rds, n)) {
+        int found = -1, fb = OFF_RD_BOUNDS;
+        for (int off = 0x100; off <= 0x800 && found < 0; off += 8) if (RdsAt(comp, off, fb, rds, n)) found = off;
+        for (int bo = 0x08; bo <= 0x400 && found < 0; bo += 4) {    // bounds moved too: search both
+            if (bo == OFF_RD_BOUNDS) continue;
+            for (int off = 0x100; off <= 0x800 && found < 0; off += 8) if (RdsAt(comp, off, bo, rds, n)) { found = off; fb = bo; }
+        }
+        if (found < 0) {
+            // not a component with plant groups at all? let a few more components try before giving up
+            static int misses = 0; if (++misses < 20) return false;
+            Log("foliage layout: plant data list not found in the MassiveEnvironment component - plant classes off"); g_rdLayout = -1; return true;
+        }
+        OFF_ME_RDS = found; OFF_RD_BOUNDS = fb;
     }
-    float b[6];
-    auto allBounds = [&](int off) { for (int i = 0; i < n; ++i) if (!BoundsAt(rds[i], off, b)) return false; return true; };
     auto allCov = [&](int off) { int a = 0; for (int i = 0; i < n; ++i) { int c = CovAt(rds[i], off); if (c < 0) return -1; a += c; } return a; };
-    if (!allBounds(OFF_RD_BOUNDS)) { int f = -1; for (int off = 0x08; off <= 0x400 && f < 0; off += 4) if (allBounds(off)) f = off; if (f < 0) { Log("foliage layout: plant bounds not found - plant classes off"); g_rdLayout = -1; return true; } OFF_RD_BOUNDS = f; }
     if (allCov(OFF_RD_COV) < 0) {   // search: the texture list whose names look most like coverage (alpha) textures
         for (int i = 0; i < n; ++i) {   // what the known offset holds, for the log
             uintptr_t arr = 0, tex = 0; int32_t cnt = 0, mx = 0; char nm[160] = "", cn[96] = "";
@@ -408,19 +458,37 @@ static bool DetectRdLayout(uintptr_t comp) {
         if (f < 0) { Log("foliage layout: coverage textures not found - plant classes off"); g_rdLayout = -1; return true; }
         OFF_RD_COV = f;
     }
-    auto allCp = [&](int co, int no) { float bb[6]; for (int i = 0; i < n; ++i) if (!BoundsAt(rds[i], OFF_RD_BOUNDS, bb) || !CpAt(rds[i], co, no, bb)) return false; return true; };
-    if (!allCp(OFF_RD_CP, OFF_RD_CPCOUNT)) {
-        int fc = -1, fn = -1;
-        for (int co = 0x400; co <= 0xA00 && fc < 0; co += 8)
-            for (int no = 0x40; no <= 0x200 && fc < 0; no += 4) if (allCp(co, no)) { fc = co; fn = no; }
-        if (fc < 0) { g_cpLayoutOk = false; Log("foliage layout: CPU plant copy not found - touch sounds and effects off"); }
-        else { OFF_RD_HASH += fn - OFF_RD_CPCOUNT; OFF_RD_CP = fc; OFF_RD_CPCOUNT = fn; }
-    }
+    long long plants = 0;
+    bool cpOk = DetectCp(rds, n, &plants);
+    if (!cpOk) { g_cpLayoutOk = false; g_cpPending = true; Log("foliage layout: CPU plant copy not in these groups - checking plant groups as they load (touch sounds and effects wait for it)"); }
     bool same = d0 == OFF_ME_RDS && d1 == OFF_RD_COV && d2 == OFF_RD_BOUNDS && d3 == OFF_RD_CP && d4 == OFF_RD_CPCOUNT;
-    Log("foliage layout (%d plant groups checked): list +0x%X, textures +0x%X, bounds +0x%X, plants +0x%X / count +0x%X%s", n,
-        OFF_ME_RDS, OFF_RD_COV, OFF_RD_BOUNDS, OFF_RD_CP, OFF_RD_CPCOUNT, same ? " (as in 1.0.0.5)" : " (differs from 1.0.0.5)");
+    Log("foliage layout (%d plant groups checked): list +0x%X, textures +0x%X, bounds +0x%X%s", n, OFF_ME_RDS, OFF_RD_COV, OFF_RD_BOUNDS,
+        same || !cpOk ? " (as expected)" : " (differs from the expected layout)");
     g_rdLayout = 1;
     return true;
+}
+
+// what a plant group holds around the expected CPU-copy fields, for the log when the copy isn't found
+static void DumpCp(uintptr_t rd) {
+    float b[6]; if (!BoundsAt(rd, OFF_RD_BOUNDS, b)) return;
+    float ext[3] = { (b[3] - b[0]) * 0.5f, (b[4] - b[1]) * 0.5f, (b[5] - b[2]) * 0.5f };
+    int32_t ints[16] = {}; RdBytes(rd + 0x70, ints, sizeof(ints));
+    Log("  plant group %p: extent (%.0f %.0f %.0f), ints at +0x70: %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", (void*)rd, ext[0], ext[1], ext[2],
+        ints[0], ints[1], ints[2], ints[3], ints[4], ints[5], ints[6], ints[7], ints[8], ints[9], ints[10], ints[11], ints[12], ints[13], ints[14], ints[15]);
+    int shown = 0;
+    for (int o = 0x400; o <= 0xA00 && shown < 6; o += 8) {      // pointers whose first entries have plausible positions
+        uintptr_t cp = 0; if (!Rd(rd + o, cp) || !cp || (cp & 3)) continue;
+        uint8_t e[64]; if (!RdBytes(cp, e, 64)) continue;
+        int pos = 0, quat = 0;
+        for (int i = 0; i < 16; ++i) { uint8_t x[32]; if (!RdBytes(cp + 32ull * i, x, 32)) break; const float* p = (const float*)(x + 4);
+            bool ok = true; for (int a = 0; a < 3; ++a) if (!std::isfinite(p[a]) || fabsf(p[a]) > ext[a] * 1.2f + 200.f) ok = false;
+            pos += ok; quat += PlausibleCP(x, ext); }
+        if (pos < 8) continue;
+        ++shown;
+        char hx[200]; int L = 0; for (int i = 0; i < 64 && L < 190; ++i) L += snprintf(hx + L, sizeof(hx) - L, "%02X%s", e[i], (i & 3) == 3 ? " " : "");
+        Log("    +0x%X -> %p: %d/16 positions plausible, %d/16 full check; first entries %s", o, (void*)cp, pos, quat, hx);
+    }
+    if (!shown) Log("    no pointer in +0x400..+0xA00 leads to plausible plant positions");
 }
 
 static void ClassifyRd(RdInfo& r) {
@@ -556,6 +624,23 @@ static void RefreshFoliage(bool verbose) {
             else if (r.slot >= 0 && d > SLOT_RANGE_OUT) FreeSlot(r, now);
         }
     }
+    // CPU plant copy not found in the first groups: try plant groups (one with plant textures) as they stream in
+    if (g_cpPending) {
+        static int tries = 0, dumps = 0;
+        for (int i = 0; i < g_nRds && g_cpPending; ++i) {
+            if (!g_rds[i].plant || g_rds[i].seen != now || g_rds[i].cpTried) continue;
+            uintptr_t one = g_rds[i].rd; long long pl = 0;
+            g_rds[i].cpTried = true;
+            if (DetectCp(&one, 1, &pl)) {
+                g_cpPending = false; g_cpLayoutOk = true;
+                Log("foliage layout: CPU plant copy at +0x%X / count +0x%X, hash +0x%X (%lld plants in the group that matched, %d tried first)", OFF_RD_CP, OFF_RD_CPCOUNT, OFF_RD_HASH, pl, tries);
+                break;
+            }
+            ++tries;
+            if (dumps < 3) { ++dumps; Log("foliage layout: CPU plant copy not found in plant group %d:", tries); DumpCp(one); }
+            if (tries >= 200) { g_cpPending = false; Log("foliage layout: CPU plant copy not found in %d plant groups - touch sounds and effects off", tries); }
+        }
+    }
     // forget render datas that disappeared
     for (int i = 0; i < g_nRds; ) {
         if (g_rds[i].seen != now) { FreeSlot(g_rds[i], now); g_rds[i] = g_rds[--g_nRds]; } else ++i;
@@ -574,10 +659,21 @@ static void RefreshFoliage(bool verbose) {
         memcpy(s.c[s.n], g_rds[i].c, 12); s.slot1[s.n] = (uint32_t)g_rds[i].slot + 1; ++s.n; ++slots; used += g_rds[i].len;
     }
     g_fsnapFront.store(back); g_fsnapReady.store(1);
+    static ULONGLONG layoutAt = 0; static int summaries = 0;   // two summaries after the layout is found (10 s and 60 s), for player logs
+    if (!layoutAt && g_rdLayout > 0) layoutAt = now;
+    if (layoutAt && summaries < 2 && now - layoutAt > (summaries ? 60000u : 10000u)) { ++summaries; verbose = true; }
     if (verbose || reloaded || (newRds && g_debugLog)) {
         int plants = 0; for (int i = 0; i < g_nRds; ++i) plants += g_rds[i].plant;
         Log("foliage: %d components, %d blocks (%d with plants, %d new), %d in table using %d/%d dwords; groups entries tagged %u/%u",
             comps, g_nRds, plants, newRds, slots, used, TABLE_DWORDS, g_groupsTagged.load(), g_groupsEntries.load());
+        if (!g_groupsTagged.load() && slots) {   // nothing matched: show what the groups buffers hold next to the nearest plant block
+            for (int k = 0; k < 2; ++k) for (int j = 0; j < g_gsampN[k]; ++j) {
+                const float* p = g_gsamp[k][j]; float bd = 1e30f; int bi = -1;
+                for (int i = 0; i < g_nRds; ++i) { float d = 0; for (int a = 0; a < 3; ++a) d += (g_rds[i].c[a] - p[a]) * (g_rds[i].c[a] - p[a]); if (d < bd) { bd = d; bi = i; } }
+                Log("  %s groups position %d: (%.1f %.1f %.1f), nearest plant block (%.1f %.1f %.1f) %.1f cm away", k ? "culling" : "rendering", j, p[0], p[1], p[2],
+                    bi >= 0 ? g_rds[bi].c[0] : 0.f, bi >= 0 ? g_rds[bi].c[1] : 0.f, bi >= 0 ? g_rds[bi].c[2] : 0.f, bi >= 0 ? sqrtf(bd) : -1.f);
+            }
+        }
     }
     static bool dumpPending = false;   // new plant groups within 5 s of the last dump: write it once that time is up
     if (newRds) dumpPending = true;
@@ -609,9 +705,11 @@ static void OnGroupsUB(int kind, const uint8_t* cc) {
     uint8_t* c = const_cast<uint8_t*>(cc);
     float* pos = (float*)(c + g_build->groupsPosOff[kind]);   // RenderDataPositions: float3 + padding, 16-byte stride
     const FoliageSnap* s = g_fsnapReady.load() ? &g_fsnap[g_fsnapFront.load()] : nullptr;
-    uint32_t tagged = 0;
+    uint32_t tagged = 0; int ns = 0;
     for (int i = 0, n = g_build->groupsCount[kind]; i < n; ++i) {
+        if (g_build->groupsPosOff[kind] + 16 * i + 16 > g_build->groupsSize[kind]) break;   // last float3 of the buffer: no .w to write
         float* p = pos + 4 * i; uint32_t w = 0;
+        if (ns < 3 && std::isfinite(p[0]) && (p[0] != 0.f || p[1] != 0.f)) memcpy(g_gsamp[kind][ns++], p, 12);   // for the log
         if (s && std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2])) {
             for (int k = 0; k < s->n; ++k) {
                 if (fabsf(s->c[k][0] - p[0]) < 2.f && fabsf(s->c[k][1] - p[1]) < 2.f && fabsf(s->c[k][2] - p[2]) < 2.f) { w = s->slot1[k]; ++tagged; break; }
@@ -619,6 +717,7 @@ static void OnGroupsUB(int kind, const uint8_t* cc) {
         }
         memcpy(p + 3, &w, 4);
     }
+    if (ns) g_gsampN[kind] = ns;
     g_groupsTagged.fetch_add(tagged, std::memory_order_relaxed);
     g_groupsEntries.fetch_add(1, std::memory_order_relaxed);
 }

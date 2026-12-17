@@ -1,20 +1,14 @@
-Final Foliage Reenabled 1.3.0-beta  -  living foliage for FINAL FANTASY VII REBIRTH (PC)
+Final Foliage Reenabled 1.2.1  -  living foliage for FINAL FANTASY VII REBIRTH (PC)
 ================================================================================
 
 
-WHAT'S NEW IN 1.3.0-beta
-  - Game version 1.0.0.4 support (beta). The same winmm.dll now runs on game version 1.0.0.5
-    and 1.0.0.4 and picks the right setup at start-up (FinalFoliage.log says "game build
-    1.0.0.4" or "game build 1.0.0.5"). Version 1.0.0.4 needs its own plant shaders: they are
-    in the folder "Game version 1.0.0.4 (beta)" in this download, see INSTALL.
-    Not yet played on 1.0.0.4: if you play that version, please post your FinalFoliage.log
-    on the mod page, whether it works or not.
-  - On 1.0.0.5 nothing changes: same look, same settings. The mod now double-checks some of
-    the game's internal data when it starts and notes the result in FinalFoliage.log.
-  - FinalFoliage_classes.txt is now also rewritten when plants load within a few seconds of
-    the previous update (before, it could keep listing only the first area's textures).
-  Updating from 1.2 / 1.2.1 on 1.0.0.5: replace winmm.dll (the pak is unchanged). Your
-  FinalFoliage.ini is kept.
+GAME VERSION 1.0.0.4
+  - Final Foliage 1.2.1 now also runs on game version 1.0.0.4, with everything it does on
+    1.0.0.5: bending, sword and spell reactions, wind, sharp plants under DLSS / FSR / XeSS /
+    TAA, rustle sounds and leaf bursts. Get the download whose name ends in game1.0.0.4.
+  - It replaces the 1.3-beta test download for 1.0.0.4, which started but never bent a plant.
+    If you installed that one, copy this download over it.
+  - Players on 1.0.0.5 keep the main download: it is the same 1.2.1 as before.
 
 WHAT'S NEW IN 1.2.1
   - The flat flower beds on the ground in Kalm (fallen purple flowers) no longer slide or float
@@ -77,14 +71,20 @@ WHAT IT DOES
 
 
 INSTALL
+  There is one download per game version: the main download is for game version 1.0.0.5,
+  the one whose name ends in game1.0.0.4 is for 1.0.0.4. Use the one for your game. The plant
+  shaders of the other one stop the game at start-up ("Missing global shader ...").
+
   1. Close the game.
   2. Copy the "End" folder from this download into your game folder
-     (the folder that already has an "End" folder). Say yes if Windows asks to merge folders.
-  3. Only if your game is version 1.0.0.4: also copy the "End" folder from inside
-     "Game version 1.0.0.4 (beta)" into your game folder and say yes to replace the file.
-     (Not sure? Start the game once after step 2: FinalFoliage.log in End\Binaries\Win64
-     says "game build 1.0.0.4" or "game build 1.0.0.5".)
-  4. Play.
+     (the folder that already has an "End" folder). Say yes if Windows asks to merge folders
+     or replace files. A mod manager can install the download as it is.
+  3. Play.
+
+  Not sure which game version you have? Copy only End\Binaries\Win64\winmm.dll from the
+  game1.0.0.4 download (it knows both versions), start the game once, and open
+  FinalFoliage.log in the same folder: it says "game build 1.0.0.5" or "game build 1.0.0.4".
+  Then do step 2 with that download.
 
   That puts two files in place:
       End\Binaries\Win64\winmm.dll          (the mod)
@@ -127,8 +127,8 @@ CHANGE SETTINGS (optional)
 
 
 REQUIREMENTS
-  - Steam PC version of the game: version 1.0.0.5 (update of 28 October 2025), or 1.0.0.4
-    (beta, with the 1.0.0.4 shaders from this download). The Epic Games Store and Microsoft
+  - Steam PC version of the game: version 1.0.0.5 (update of 28 October 2025) with the main
+    download, or 1.0.0.4 with the game1.0.0.4 download. The Epic Games Store and Microsoft
     Store versions aren't supported; the mod switches itself off there.
   - Windows 10 or 11, or Linux / Steam Deck through Proton (see below).
 

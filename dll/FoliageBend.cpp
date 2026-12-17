@@ -23,6 +23,7 @@
 #include <intrin.h>
 #include <cctype>
 #include <algorithm>
+#include <vector>
 
 // ---------------------------------------------------------------- build-specific addresses
 // One entry per supported game build, picked at startup by the exe's PE TimeDateStamp + SizeOfImage and confirmed by the
@@ -47,19 +48,22 @@ struct GameBuild {
     uint32_t rhiRef[2]; uint8_t rhiRefBytes[2][7];   // two mov rcx,[rip+GDynamicRHI]
     uint32_t cls[CLS_COUNT];             // static UClass* caches (0 = by name)
     int groupsPosOff[2], groupsCount[2]; // RenderDataPositions offset / entries in the Rendering (0) / Culling (1) groups buffer
+    int groupsSize[2];                   // size of those buffers (the last position has no .w inside it when the array ends the buffer)
+    int vtCreateUB;                      // FDynamicRHI vtable slot of RHICreateUniformBuffer (1.0.0.4 has one virtual fewer before it)
     const WindPatch* wind; bool v10stub;
+    int meRds, rdCp;                     // MassiveEnvironment plant list / CPU plant copy offsets expected (0 = as in 1.0.0.5); checked at run time
 };
 static const GameBuild GAME_BUILDS[] = {
     { "1.0.0.5", 0x6A16CED2, 0x099D9000, 0x8F49BC0, 0x90BCAF0, 0x9094390, 0x90941B0, 0x90D3C10, 0x871EB28, 0x19981F0,
       0x10BE2DC, { 0x4C, 0x8D, 0x0D, 0x0D, 0xE8, 0xFF, 0x07, 0x89, 0x5C, 0x24, 0x28 },
       { 0x784A01, 0x784A7B }, { { 0x48, 0x8B, 0x0D, 0xB8, 0x51, 0x7C, 0x08 }, { 0x48, 0x8B, 0x0D, 0x3E, 0x51, 0x7C, 0x08 } },
       { 0x9176520, 0x90F7700, 0x90F8328, 0x90F0D28, 0x9176DA8, 0x9176CF8, 0x9166CE0, 0x91774B8 },
-      { 0, 4096 }, { 128, 128 }, &WP_1005, true },
+      { 0, 4096 }, { 128, 128 }, { 4096, 8192 }, 35, &WP_1005, true, 0, 0 },
     { "1.0.0.4", 0x68FD6FDE, 0x09BAD000, 0x91163B0, 0x92836D0, 0x925B670, 0x925B490, 0x929A790, 0, 0x08C03A4,
       0x0FECDC8, { 0x4C, 0x8D, 0x0D, 0x01, 0x69, 0x29, 0x08, 0x89, 0x5C, 0x24, 0x28 },
       { 0x792AE4, 0x792B56 }, { { 0x48, 0x8B, 0x0D, 0xC5, 0x38, 0x98, 0x08 }, { 0x48, 0x8B, 0x0D, 0x53, 0x38, 0x98, 0x08 } },
       { 0, 0, 0, 0, 0, 0, 0, 0 },
-      { 0, 16384 }, { 256, 512 }, &WP_1004, false },
+      { 0, 16384 }, { 256, 512 }, { 8192, 24572 }, 34, &WP_1004, false, 0x290, 0x640 },   // offsets from a 1.0.0.4 player's log
 };
 static const GameBuild* g_build = nullptr;
 static uintptr_t g_guObjRva = 0;     // FUObjectArray RVA (from the build table or the structure search)
@@ -68,7 +72,7 @@ static uintptr_t g_guObjRva = 0;     // FUObjectArray RVA (from the build table 
 #define RVA_GUObjectArray  (g_guObjRva)
 #define RVA_ProcessEvent   (g_build->processEvent)
 #define RVA_SigSite        (g_build->sigSite)
-static constexpr int       VT_CreateUniformBuffer = 0x118 / 8;
+#define VT_CreateUniformBuffer (g_build->vtCreateUB)   // 0x118 / 8 on 1.0.0.5
 
 // ---------------------------------------------------------------- engine layout (UE 4.26)
 static constexpr int OFF_UObject_Flags = 0x08;     // EObjectFlags
@@ -620,7 +624,7 @@ static void SetCamPos(const float* cam) { AcquireSRWLockExclusive(&g_camLock); m
 
 static DWORD WINAPI MainThread(LPVOID) {
     g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    Log("Final Foliage Reenabled v1.3.0-beta running, base=%p", (void*)g_base);
+    Log("Final Foliage Reenabled v1.2.1 (game1.0.0.4 download) running, base=%p", (void*)g_base);
     if (!RhiRefOk()) { Log("renderer pointer not where this game build keeps it (Epic or another build?) - plant bending off, the game runs unmodified"); return 0; }
     for (int tries = 0; !g_guObjRva; ++tries) {   // builds without a known address: find the object table
         if (tries == 600) { Log("object table (GUObjectArray) not found - plant bending off"); return 0; }
@@ -694,7 +698,7 @@ BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID) {
         if (slash) wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - path), L"FinalFoliage.log");
         g_log = _wfopen(path, L"w");
         GetModuleFileNameW(mod, path, MAX_PATH);
-        Log("Final Foliage Reenabled v1.3.0-beta loaded as %ls", slash ? wcsrchr(path, L'\\') + 1 : path);
+        Log("Final Foliage Reenabled v1.2.1 (game1.0.0.4 download) loaded as %ls", slash ? wcsrchr(path, L'\\') + 1 : path);
         g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
         if (!IsSupportedBuild(g_base)) {
             Log("this game version is not supported (game update?) - Final Foliage Reenabled is off, the game runs unmodified");

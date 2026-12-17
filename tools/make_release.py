@@ -1,22 +1,29 @@
-"""Build the release folder + zip.
-usage: python tools/make_release.py <version>   (e.g. v1.0)
+"""Build the release folders + zips, one per supported game version.
+usage: python tools/make_release.py <version> [game suffix ...]   (e.g. v1.2.1 game1.0.0.4)
 
-No installer and no change to ff7rebirth_.exe. The zip mirrors the game folder (End\\...), so players copy
-the "End" folder into the game folder. FinalFoliage.ini is not shipped: the DLL writes the default one on first
-run, so updating the mod never overwrites a player's settings.
+With game suffixes, only those zips are built (1.2.1 for game 1.0.0.4 shipped later than the 1.0.0.5 one, with its own
+winmm.dll: the 1.0.0.5 download kept the 1.2.1 DLL it was released with). The main 1.0.0.5 download of 1.2.1 and
+earlier has no suffix (FinalFoliageReenabled_v1.2.1.zip); this script never touches it.
+
+No installer and no change to ff7rebirth_.exe. Each zip mirrors the game folder (End\\...), so players copy
+the "End" folder into the game folder, and mod managers install it as is. The zips differ only in the pak:
+winmm.dll is the same file for every game version (it detects the build at start-up), but the plant shaders
+are built per game version and a pak made for another version stops the game at start-up ("Missing global
+shader ..."). So every zip holds exactly one pak, already in place, and its name says which game it is for.
+FinalFoliage.ini is not shipped: the DLL writes the default one on first run, so updating the mod never
+overwrites a player's settings.
 Needs: dll/winmm.dll (built + signed), build/zz_FoliageBend_P.pak (game 1.0.0.5) and build/zz_FinalFoliage_P_1004.pak
-(game 1.0.0.4: FF_GAME=1004, see BUILDING.md). The 1.0.0.4 pak goes in its own folder with the same End\\ layout, so
-1.0.0.4 players copy it over the 1.0.0.5 one."""
+(game 1.0.0.4: FF_GAME=1004, see BUILDING.md)."""
 import os, shutil, subprocess, sys, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = sys.argv[1] if len(sys.argv) > 1 else 'v1.3.0-beta'
-NAME = 'FinalFoliageReenabled_' + VERSION
-OUT = os.path.join(ROOT, 'release', NAME)
+VERSION = sys.argv[1] if len(sys.argv) > 1 else 'v1.2.1'
+ONLY = set(sys.argv[2:])
 DLL = os.path.join(ROOT, 'dll', 'winmm.dll')
-PAK = os.path.join(ROOT, 'build', 'zz_FoliageBend_P.pak')
-PAK_1004 = os.path.join(ROOT, 'build', 'zz_FinalFoliage_P_1004.pak')
-DIR_1004 = 'Game version 1.0.0.4 (beta)'
+GAMES = [   # (zip suffix, pak)
+    ('game1.0.0.5', os.path.join(ROOT, 'build', 'zz_FoliageBend_P.pak')),
+    ('game1.0.0.4', os.path.join(ROOT, 'build', 'zz_FinalFoliage_P_1004.pak')),
+]
 
 # don't ship a DLL without its version metadata or signature
 cmd = ("$ErrorActionPreference='Stop'; $f='%s';"
@@ -27,29 +34,33 @@ assert meta.stdout.split()[:2] == ['True', 'True'], (
     'winmm.dll is missing version metadata or a signature - run dll\\build.bat then tools\\sign_dll.ps1. (%r)'
     % (meta.stdout + meta.stderr))
 
-if os.path.exists(OUT):
-    shutil.rmtree(OUT)
-w64 = os.path.join(OUT, 'End', 'Binaries', 'Win64')
-paks = os.path.join(OUT, 'End', 'Content', 'Paks')
-os.makedirs(w64); os.makedirs(paks)
-shutil.copy2(DLL, os.path.join(w64, 'winmm.dll'))
-shutil.copy2(PAK, os.path.join(paks, 'zz_FinalFoliage_P.pak'))
-paks4 = os.path.join(OUT, DIR_1004, 'End', 'Content', 'Paks')
-os.makedirs(paks4)
-shutil.copy2(PAK_1004, os.path.join(paks4, 'zz_FinalFoliage_P.pak'))
-shutil.copy2(os.path.join(ROOT, 'release', 'README.txt'), OUT)
 lic = os.path.join(ROOT, 'release', 'source_files', 'LICENSE')
-shutil.copy2(lic if os.path.exists(lic) else os.path.join(ROOT, 'LICENSE'), os.path.join(OUT, 'LICENSE.txt'))
-shutil.copy2(os.path.join(ROOT, 'release', 'CHANGELOG.txt'), OUT)
+lic = lic if os.path.exists(lic) else os.path.join(ROOT, 'LICENSE')
+assert not ONLY - {g for g, _ in GAMES}, 'unknown game suffix: %s' % (ONLY - {g for g, _ in GAMES})
+for suffix, pak in GAMES:
+    if ONLY and suffix not in ONLY:
+        continue
+    name = 'FinalFoliageReenabled_%s_%s' % (VERSION, suffix)
+    out = os.path.join(ROOT, 'release', name)
+    if os.path.exists(out):
+        shutil.rmtree(out)
+    w64 = os.path.join(out, 'End', 'Binaries', 'Win64')
+    paks = os.path.join(out, 'End', 'Content', 'Paks')
+    os.makedirs(w64); os.makedirs(paks)
+    shutil.copy2(DLL, os.path.join(w64, 'winmm.dll'))
+    shutil.copy2(pak, os.path.join(paks, 'zz_FinalFoliage_P.pak'))
+    shutil.copy2(os.path.join(ROOT, 'release', 'README.txt'), out)
+    shutil.copy2(lic, os.path.join(out, 'LICENSE.txt'))
+    shutil.copy2(os.path.join(ROOT, 'release', 'CHANGELOG.txt'), out)
 
-zp = OUT + '.zip'
-with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
-    for dp, _, fs in os.walk(OUT):
+    zp = out + '.zip'
+    with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
+        for dp, _, fs in os.walk(out):
+            for fn in fs:
+                full = os.path.join(dp, fn)
+                z.write(full, os.path.join(name, os.path.relpath(full, out)))
+    print('zip:', zp, os.path.getsize(zp) // 1024, 'KB')
+    for dp, _, fs in os.walk(out):
         for fn in fs:
             full = os.path.join(dp, fn)
-            z.write(full, os.path.join(NAME, os.path.relpath(full, OUT)))
-print('zip:', zp, os.path.getsize(zp) // 1024, 'KB')
-for dp, _, fs in os.walk(OUT):
-    for fn in fs:
-        full = os.path.join(dp, fn)
-        print('  ', os.path.relpath(full, OUT), os.path.getsize(full))
+            print('  ', os.path.relpath(full, out), os.path.getsize(full))

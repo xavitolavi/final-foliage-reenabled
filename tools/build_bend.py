@@ -9,7 +9,9 @@ OUT = path(P, 'bend'); os.makedirs(OUT, exist_ok=True)
 for f in os.listdir(OUT): os.remove(os.path.join(OUT, f))      # stale outputs would end up in the archive
 DXASM = os.path.join(P, 'tools/dxasm/dxasm.exe'); DXC = os.path.join(P, 'tools/dxc/bin/x64/dxcompiler.dll')
 params = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
-stats = collections.Counter(); fails = []
+if GAME == '1004':   # game 1.0.0.4 names the previous-frame position TEXCOORD4 (1.0.0.5: PREVIOUS_CLIP_SPACE_POSITION)
+    params.setdefault('prev_output', 'TEXCOORD4')
+stats = collections.Counter(); fails = []; prevs = collections.Counter()
 for f in sorted(os.listdir(LL)):
     src = open(os.path.join(LL, f)).read()
     head = src[:src.find('{')] if '{' in src else src
@@ -26,6 +28,6 @@ for f in sorted(os.listdir(LL)):
     r = subprocess.run([DXASM, DXC, ll, dx], capture_output=True, text=True)
     if r.returncode != 0:
         stats['asm_fail_' + entry] += 1; fails.append((idx, entry, (r.stdout + r.stderr).strip()[-300:])); continue
-    stats['ok_' + entry] += 1
-print('game', GAME, dict(stats))
+    stats['ok_' + entry] += 1; prevs[info['prev'].split(' ')[0]] += 1
+print('game', GAME, dict(stats), 'previous position:', dict(prevs))
 for x in fails[:10]: print('FAIL', x)

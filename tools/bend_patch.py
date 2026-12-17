@@ -141,7 +141,15 @@ class IR:
             else:
                 break
         chain, t = [], v
-        for k in range(3):
+        # game 1.0.0.4's previous-position chain ends in fadd(fma(...), m3) instead of fma(1, m3, fma(...))
+        m = re.match(r'fadd (?:fast )?float (%[\w.]+), (%[\w.]+)', defs.get(t, (0, 0, ''))[2])
+        if m and (self.cb_extract(m.group(1)) or self.cb_extract(m.group(2))):
+            a, b = m.groups()
+            if self.cb_extract(b):
+                chain.append(('1.0', self.cb_extract(b))); t = a
+            else:
+                chain.append(('1.0', self.cb_extract(a))); t = b
+        for k in range(len(chain), 3):
             m = re.match(r'call float @dx\.op\.tertiary\.f32\(i32 46, float ([^,]+), float ([^,]+), float ([^)]+)\)',
                          defs.get(t, (0, 0, ''))[2])
             if not m:
@@ -647,7 +655,9 @@ def patch_ir(text, params=None):
     branch = p.get('branch', True)
     # permutations that output a previous-frame position get a second bend at the previous frame's game time, so
     # the wind's own motion shows up in the motion vectors (otherwise TAA/DLSS see swaying plants as standing still)
-    HAS_PREV = ir.output_index('PREVIOUS_CLIP_SPACE_POSITION0') is not None and p.get('prev_wind', True)
+    # the previous-frame position output: PREVIOUS_CLIP_SPACE_POSITION0 on 1.0.0.5, TEXCOORD4 on 1.0.0.4 (prev_output)
+    PREV_OUT = p.get('prev_output', 'PREVIOUS_CLIP_SPACE_POSITION0')
+    HAS_PREV = ir.output_index(PREV_OUT) is not None and p.get('prev_wind', True)
     c = fconst
     pm = re.search(r'!dx\.precise (!\d+)', text)
     prec = (', !dx.precise ' + pm.group(1)) if pm else ''
@@ -767,7 +777,7 @@ def patch_ir(text, params=None):
     # ---- 5. previous-frame position (motion vectors), if this permutation outputs one ----
     prev = 'none'
     ir2 = IR(txt)
-    pe = ir2.output_index('PREVIOUS_CLIP_SPACE_POSITION0')
+    pe = ir2.output_index(PREV_OUT)
     if pe is not None:
         PX, PY, PZ, ph, pregs = ir2.projection(pe)
         if ph != view_handle or pregs == [0, 1, 2, 3] or pregs != list(range(pregs[0], pregs[0] + 4)):
